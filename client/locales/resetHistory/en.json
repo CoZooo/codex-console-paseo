@@ -1,0 +1,86 @@
+{
+  "search": "Search announcements and reasons",
+  "clearSearch": "Clear",
+  "observed": "Observed",
+  "announced": "Announced {{time}}",
+  "chance": "Reset chance: {{n}}%",
+  "until": "Watch ends {{time}}",
+  "growth": "+{{n}} in {{d}} days",
+  "open": "Open: {{n}}",
+  "resolvedCount": "Resolved: {{n}}",
+  "compensated": "Confirmed compensation: {{n}}",
+  "bySurface": "Filter incidents by {{name}}",
+  "filtered": "{{name}} incidents: {{n}}",
+  "duration": "Duration: {{n}} min",
+  "progress": "Updates ({{n}})",
+  "stage": {
+    "investigating": "Investigating",
+    "identified": "Cause identified",
+    "monitoring": "Monitoring",
+    "resolved": "Resolved",
+    "postmortem": "Postmortem"
+  },
+  "impact": {
+    "minor": "Minor impact",
+    "major": "Major impact",
+    "critical": "Critical",
+    "maintenance": "Maintenance"
+  },
+  "reason": {
+    "incident": "Incident",
+    "promo": "Promotion",
+    "milestone": "Milestone",
+    "launch": "Launch",
+    "compensation": "Compensation"
+  },
+  "history": "Reset history",
+  "all": "All events",
+  "regular": "Global resets",
+  "banked": "Banked resets",
+  "alerts": "Announcements",
+  "updates": "Posts & credits",
+  "milestone": "Milestones",
+  "types": {
+    "regular": "Global reset",
+    "banked": "Banked reset",
+    "pending": "Banked reset notice",
+    "arriving": "Banked reset rolling out",
+    "update": "Banked reset update",
+    "scheduled": "Scheduled reset",
+    "watch": "Reset watch",
+    "post": "Post",
+    "credit": "Credits",
+    "milestone": "Milestone"
+  },
+  "sources": "All sources",
+  "report": "Incident report",
+  "target": "Expected by {{time}}",
+  "users": "{{n}} weekly users",
+  "more": "Show more",
+  "none": "No events match these filters.",
+  "clear": "Clear filters",
+  "service": "Codex service status",
+  "checked": "Checked {{time}}",
+  "count": "Incidents in 90 days: {{n}}",
+  "median": "Median recovery: {{n}} min",
+  "resolved": "Resolved {{time}}",
+  "statuses": {
+    "operational": "Operational",
+    "degraded_performance": "Degraded",
+    "partial_outage": "Partial outage",
+    "major_outage": "Major outage",
+    "under_maintenance": "Maintenance",
+    "unknown": "No status"
+  },
+  "surfaces": {
+    "web": "Web",
+    "cli": "CLI",
+    "api": "API",
+    "vscode": "VS Code",
+    "desktop": "ChatGPT Desktop"
+  },
+  "audience": {
+    "codex": "Codex",
+    "chatgpt_work": "ChatGPT Work"
+  }
+}

@@ -1,0 +1,45 @@
+# Codex Console
+
+Check your remaining Codex quota in the Paseo sidebar. Open **Usage** to compare accounts, see how much you can still use this week and review costs by session. You can track usage with your existing Codex++ or Magpie gateway.
+
+## Get started
+
+Use Paseo 0.22.4 or later with the Codex provider. Sign in through Codex, Codex++ or Magpie on the machine running the Paseo daemon. Open **Codex Console** from the Command Center.
+
+On a phone, connect to the same host and tap **Codex Console** at the top of the sidebar. You can also enter `/codex-console` in a session, even when the sidebar quota display is hidden.
+
+In **Accounts**, filter by sign-in source and choose **Show in sidebar** to display an account’s five-hour and weekly limits. This does not switch the account used by your sessions. If a subscription is missing, check that the app saved your ChatGPT sign-in to a local file. An API key or a sign-in stored only in Keychain does not provide subscription limits.
+
+You can view local usage without a proxy. Live quota checks and choosing a subscription for a session require a manual HTTPS proxy in the host’s macOS network settings. If the proxy is unavailable, those requests stop. Quota refresh is manual by default. In **Settings**, you can refresh the sidebar account or all subscriptions every 15 minutes.
+
+## Review weekly usage
+
+Select **View usage** on an account to open **Usage → Current quota week**. Switch between tokens and USD to see the estimated total and remaining capacity until that account’s next reset. Select a point on the trend to see the estimate at that time.
+
+- **Other devices:** Using the same subscription on multiple devices can affect the estimate. In **Sampling and device usage**, you can import usage from another device for this week’s estimate. The local usage report stays separate.
+- **Session costs:** Filter by model or provider and compare main sessions with subagents. Set rates per million tokens in **Model pricing**. USD amounts are estimates, not charges or a subscription balance.
+- **In a session:** Use `/codex-usage` to review usage and `/codex-tasks` to see tasks and pending questions.
+
+## Track resets
+
+Open **Reset tracker** to check announcements, select a day on the calendar or review Codex service incidents. The 24-hour and 48-hour forecasts are estimates. An earlier announced reset moves the pace marker on affected quota bars. Refresh quota to check whether a reset has reached your account.
+
+Choose **Enable alerts** for reset announcements, global resets and banked resets. If you still have quota shortly before a scheduled reset, a recent quota reading can also trigger a reminder. Alerts are off by default.
+
+## Compare models
+
+**Model radar** is off by default. Turn it on under **Settings → Shortcuts and indicators** on the host you want to use. Choose a model and effort level, select **Set as baseline**, then open a second result to compare scores, cost and time. You can also compare generation speeds, community ratings and quota estimates. Community estimates do not change your personal weekly estimate.
+
+## Choose a subscription for a session
+
+Subscription selection and automatic rotation are off by default. To use a specific account, enable **Choose subscriptions by session** in **Settings** and use `/account` in that session. The session will bypass your gateway and use the selected subscription’s quota. To return to your gateway, wait for the turn to finish and choose **Sessions → Reopen with Codex settings**.
+
+## Data access
+
+The plugin reads sign-in files, gateway settings and logs, Codex session history, Paseo timelines and workspace files for previews. It stores preferences, quota history and usage on the Paseo host. Connected clients can display account names, usage, reports and file previews. Device exports include subscription and request identifiers, plan, reset time, timestamps, model names and token counts.
+
+Quota checks send your access token and workspace ID to ChatGPT. Sessions using a selected subscription send prompts, attachments and tool results to OpenAI through the system proxy. Other sessions use the provider configured in Codex.
+
+While the tracker is open or alerts are enabled, the host checks [codex-resets.com](https://codex-resets.com/) and [codex-reset.com](https://codex-reset.com/) through the macOS system HTTPS proxy. Checks run every five minutes. Neither site receives your account details, prompts or usage.
+
+When you open **Model radar**, the host reads public results from [Codex Radar](https://codexradar.com/) and speed-api.codexradar.com through the same proxy. Your search terms, sign-in details and usage stay on your devices.

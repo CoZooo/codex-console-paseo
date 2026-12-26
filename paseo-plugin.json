@@ -1,0 +1,16 @@
+{
+  "id": "codex-console",
+  "name": "Codex Console",
+  "description": "Track Codex limits and reset announcements, compare weekly usage across accounts and review session costs.",
+  "media": ["assets/market/usage.png", "assets/market/resets.png", "assets/market/accounts.png", "assets/market/radar.png"],
+  "requirements": {
+    "paseo": ">=0.22.4"
+  },
+  "translations": {
+    "zh-CN": {
+      "name": "Codex 控制台",
+      "description": "追踪 Codex 剩余额度与重置预告，比较各账号的周用量和预估容量，查看会话费用。",
+      "media": ["assets/market/usage.zh-CN.png", "assets/market/resets.zh-CN.png", "assets/market/accounts.zh-CN.png", "assets/market/radar.zh-CN.png"]
+    }
+  }
+}

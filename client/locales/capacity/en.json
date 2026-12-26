@@ -1,0 +1,8 @@
+{
+  "start": "Start a sample",
+  "finish": "Finish sample",
+  "clear": "Use all intervals",
+  "since": "Sampling since {{time}}",
+  "done": "Using the sample from {{start}} to {{end}}",
+  "failed": "Could not save this reading. Check the system HTTPS proxy and account status."
+}

@@ -1,0 +1,136 @@
+{
+  "console": {
+    "title": "Codex accounts",
+    "available": "{{ready}} of {{total}} available",
+    "withRotation": "{{available}} · Auto rotation · {{strategy}}",
+    "readFailed": "Couldn’t read accounts. Check the Paseo host connection.",
+    "refreshFailed": "Couldn’t update the account list. Scan again.",
+    "search": "Search accounts",
+    "placeholder": "Account, note, email, or workspace",
+    "sourceCount": "{{source}}  {{total}}",
+    "noMatches": "No accounts match your filters.",
+    "noAccounts": "Sign in to Codex, Codex++, or Magpie, then scan again."
+  },
+  "action": {
+    "usage": "View usage",
+    "usageFor": "View usage for {{account}}",
+    "rescan": "Scan again",
+    "refresh": "Refresh",
+    "refreshAccount": "Refresh quota for {{account}}",
+    "refreshAll": "Refresh all quotas",
+    "retry": "Retry",
+    "clearFilters": "Clear filters",
+    "configure": "Settings for {{account}}",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "showSidebar": "Show in sidebar",
+    "autoSidebar": "Auto-select in sidebar",
+    "include": "Allow rotation",
+    "exclude": "Exclude from rotation",
+    "default": "Set as console default",
+    "autoDefault": "Use auto rotation by default",
+    "clearCooldown": "Clear cooldown"
+  },
+  "note": {
+    "label": "Account note",
+    "add": "Add a note",
+    "clear": "Clear note",
+    "save": "Save note"
+  },
+  "account": {
+    "priority": "Priority {{position}} of {{total}}",
+    "sourceStatus": "{{source}} · {{status}}",
+    "default": "Default",
+    "apiKey": "API key",
+    "pinned": "Pinned to sidebar",
+    "preferred": "First in rotation",
+    "excluded": "Excluded from rotation",
+    "apiUsage": "Billed by API usage. No subscription quota.",
+    "signIn": "Sign in again in the source app.",
+    "cooldown": "Rate limited until {{time}}",
+    "updated": "Updated {{time}}"
+  },
+  "quota": {
+    "title": "Subscription quota",
+    "remaining": "{{duration}} remaining",
+    "accessibility": "Remaining {{duration}} quota",
+    "pending": "Refresh needed",
+    "pace": {
+      "ahead": "{{count}} percentage points ahead of pace",
+      "details": "How to read usage pace",
+      "hint": "The marker shows how much quota you’d have left at an even pace until the next reset. It moves when an earlier reset is announced. A shorter bar means faster spending."
+    }
+  },
+  "proxy": {
+    "address": "System proxy · {{address}}",
+    "disabled": "Enable the system HTTPS proxy and scan again to refresh quotas or choose a subscription for a session."
+  },
+  "events": {
+    "title": "Routing history",
+    "empty": "No subscriptions have been selected or switched through the console yet.",
+    "removed": "Removed account · {{suffix}}",
+    "refresh": "Refresh history",
+    "when": "{{time}} · Session {{agent}}",
+    "collapse": "Show less",
+    "showAll": "View all {{count}} events"
+  },
+  "settings": {
+    "retry": "Couldn’t load settings. Retry",
+    "sidebar": {
+      "title": "Sidebar quota",
+      "pinned": "Pinned: {{account}}",
+      "auto": "Automatic: {{account}}",
+      "unavailable": "No subscription available",
+      "reset": "Restore automatic selection",
+      "manage": "Manage accounts"
+    },
+    "refresh": {
+      "title": "Background quota refresh",
+      "hint": "Automatic refresh checks quota every 15 minutes through the system proxy.",
+      "manual": "Manual",
+      "shown": "Sidebar account",
+      "all": "All subscriptions"
+    },
+    "weekly": {
+      "title": "Weekly capacity estimate",
+      "hint": "Each account, workspace and reset period is calculated separately. USD amounts use the model prices.",
+      "view": "View in Usage"
+    },
+    "independent": {
+      "title": "Choose subscriptions by session",
+      "hint": "Sessions use your Codex settings by default. When you choose a subscription, only that session bypasses any configured gateway and uses the system proxy. Usage tracking works either way.",
+      "disable": "Disable subscription selection",
+      "enable": "Enable subscription selection",
+      "impact": "Disabling this stops rotation and pauses requests in sessions using selected subscriptions. To continue, go to Sessions and choose “Reopen with Codex settings”."
+    },
+    "default": {
+      "title": "Default console account",
+      "removed": "Account removed",
+      "unset": "No default set. You can also choose an account when starting a session.",
+      "choose": "Choose account",
+      "unavailable": "Default account unavailable. Choose another account."
+    },
+    "rotation": {
+      "title": "Auto rotation",
+      "hint": "Only sessions set to auto rotation switch subscriptions. Sessions using a fixed account or your Codex settings keep their current route.",
+      "disable": "Disable rotation",
+      "enable": "Enable rotation"
+    },
+    "strategy": {
+      "title": "Account selection",
+      "balance": "Most remaining",
+      "reset": "Earliest reset",
+      "priority": "Priority order",
+      "preferred": "First choice: {{account}}",
+      "none": "No eligible accounts for rotation.",
+      "orderHint": "{{summary}} · Reorder accounts in the account menu."
+    },
+    "threshold": {
+      "title": "Switch early on low quota",
+      "hint": "Prefer another available subscription when remaining quota falls to this level or below. Enter 0–50%. Set to 0 to disable.",
+      "label": "Remaining quota threshold in percent",
+      "apply": "Apply",
+      "off": "Disable early switching"
+    }
+  }
+}

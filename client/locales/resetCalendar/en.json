@@ -1,0 +1,10 @@
+{
+  "title": "Reset calendar",
+  "previous": "Earlier weeks",
+  "next": "Later weeks",
+  "clear": "Clear date filter",
+  "regular": "Global reset",
+  "banked": "Banked reset",
+  "both": "Both",
+  "none": "No reset"
+}

@@ -1,0 +1,16 @@
+node_modules/
+.DS_Store
+coverage/
+*.log
+.serena/
+.idea/
+.env
+.env.*
+.npmrc
+*.tgz
+*.sqlite*
+*.jsonl
+dist/
+PUBLISHING*.md
+RELEASING*.md
+*.bundle

@@ -1,0 +1,136 @@
+{
+  "console": {
+    "title": "Codex 账号",
+    "available": "{{ready}} / {{total}} 可用",
+    "withRotation": "{{available}} · 自动轮换 · {{strategy}}",
+    "readFailed": "无法读取账号，请检查 Paseo 主机连接。",
+    "refreshFailed": "无法更新账号列表，请重新扫描。",
+    "search": "搜索账号",
+    "placeholder": "搜索账号、备注、邮箱或工作区",
+    "sourceCount": "{{source}}  {{total}}",
+    "noMatches": "没有符合条件的账号",
+    "noAccounts": "在 Codex、Codex++ 或 Magpie 登录后，重新扫描账号。"
+  },
+  "action": {
+    "usage": "查看用量",
+    "usageFor": "查看 {{account}} 的用量",
+    "rescan": "重新扫描",
+    "refresh": "刷新",
+    "refreshAccount": "刷新 {{account}} 的额度",
+    "refreshAll": "刷新全部额度",
+    "retry": "重试",
+    "clearFilters": "清除筛选",
+    "configure": "{{account}} 的账号设置",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "showSidebar": "在侧栏显示",
+    "autoSidebar": "侧栏恢复自动",
+    "include": "允许轮换",
+    "exclude": "排除轮换",
+    "default": "设为控制台默认",
+    "autoDefault": "默认使用自动轮换",
+    "clearCooldown": "解除冷却"
+  },
+  "note": {
+    "label": "账号备注",
+    "add": "添加备注",
+    "clear": "清除备注",
+    "save": "保存备注"
+  },
+  "account": {
+    "priority": "优先顺序 {{position}} / {{total}}",
+    "sourceStatus": "{{source}} · {{status}}",
+    "default": "默认",
+    "apiKey": "API 密钥",
+    "pinned": "侧栏固定",
+    "preferred": "轮换首选",
+    "excluded": "不参与轮换",
+    "apiUsage": "按 API 用量计费，无订阅额度。",
+    "signIn": "请在来源应用中重新登录。",
+    "cooldown": "限流冷却至 {{time}}",
+    "updated": "{{time}} 更新"
+  },
+  "quota": {
+    "title": "订阅额度",
+    "remaining": "{{duration}}剩余",
+    "accessibility": "{{duration}}剩余额度",
+    "pending": "待刷新",
+    "pace": {
+      "ahead": "比均匀用量多 {{count}} 个百分点",
+      "details": "查看用量进度说明",
+      "hint": "竖线表示匀速用到下次重置时，现在应剩的额度。若有更早的重置预告，竖线按预告时间调整。色条短于竖线表示用得偏快。"
+    }
+  },
+  "proxy": {
+    "address": "系统代理 · {{address}}",
+    "disabled": "请开启系统 HTTPS 代理并重新扫描，才能刷新额度或为会话选择订阅。"
+  },
+  "events": {
+    "title": "路由记录",
+    "empty": "暂无通过控制台选择或切换订阅的记录。",
+    "removed": "已移除账号 · {{suffix}}",
+    "refresh": "刷新记录",
+    "when": "{{time}} · 会话 {{agent}}",
+    "collapse": "收起",
+    "showAll": "查看全部 {{count}} 条记录"
+  },
+  "settings": {
+    "retry": "读取设置失败，重试",
+    "sidebar": {
+      "title": "侧栏额度",
+      "pinned": "已固定：{{account}}",
+      "auto": "自动显示：{{account}}",
+      "unavailable": "暂无可用订阅",
+      "reset": "恢复自动",
+      "manage": "管理账号"
+    },
+    "refresh": {
+      "title": "后台刷新额度",
+      "hint": "自动刷新每 15 分钟通过系统代理查询一次。",
+      "manual": "手动",
+      "shown": "侧栏账号",
+      "all": "全部订阅"
+    },
+    "weekly": {
+      "title": "周额度预估",
+      "hint": "按账号、工作区和重置周期分别计算。美元金额按模型单价折算。",
+      "view": "在用量中查看"
+    },
+    "independent": {
+      "title": "按会话选择订阅",
+      "hint": "默认使用 Codex 配置。开启后，可为单个会话指定订阅。仅该会话会绕过已配置的网关，通过系统代理使用所选订阅。查看用量无需开启。",
+      "disable": "关闭订阅选择",
+      "enable": "开启订阅选择",
+      "impact": "关闭后会停止轮换并暂停使用所选订阅的会话。请在“会话”页选择“按 Codex 配置重开”后继续。"
+    },
+    "default": {
+      "title": "控制台默认账号",
+      "removed": "账号已移除",
+      "unset": "尚未设置。也可以在新会话中指定账号。",
+      "choose": "选择账号",
+      "unavailable": "默认账号不可用，请指定其他账号。"
+    },
+    "rotation": {
+      "title": "自动轮换",
+      "hint": "只有选择了自动轮换的会话会切换订阅。固定账号和沿用 Codex 配置的会话不参与。",
+      "disable": "关闭轮换",
+      "enable": "开启轮换"
+    },
+    "strategy": {
+      "title": "选号策略",
+      "balance": "剩余最多",
+      "reset": "最快重置",
+      "priority": "优先顺序",
+      "preferred": "当前首选：{{account}}",
+      "none": "没有可用的轮换账号。",
+      "orderHint": "{{summary}} 可在账号菜单中调整顺序。"
+    },
+    "threshold": {
+      "title": "低额度预切换",
+      "hint": "剩余额度不高于设定值时，优先改用其他可用订阅。可填 0 至 50，0 表示关闭。",
+      "label": "预切换剩余额度百分比",
+      "apply": "应用",
+      "off": "关闭预切换"
+    }
+  }
+}
