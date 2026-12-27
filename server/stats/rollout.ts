@@ -1,10 +1,11 @@
 import type { SessionStat } from '../../shared/types.ts'
+import { ContextProfile } from './context.ts'
 
 type Counts = Pick<SessionStat, 'input' | 'cached' | 'output' | 'reasoning'>
 export type WeeklyReading = { at:number; resetAt:number; used:number; plan?:string }
 export type Bucket = Counts & {
   day: string; model: string; provider?: string; updatedAt: number; estimated: boolean
-  responseId?: string; conflict?: boolean; weekly?: WeeklyReading
+  responseId?: string; conflict?: boolean; weekly?: WeeklyReading; plan?: string
   turn?: Turn
 }
 export type Turn = {
@@ -72,6 +73,8 @@ export class Rollout {
   turns: Turn[] = []
   compactions: Compaction[] = []
   context?: Counts & { at: number }
+  categories?: ReturnType<ContextProfile['snapshot']>
+  private profile = new ContextProfile()
   private turn?: Turn
   private records: Bucket[] = []
   private snapshots: Bucket[] = []
@@ -185,13 +188,14 @@ export class Rollout {
         row.cached !== (last.cached_input_tokens ?? 0) || row.reasoning !== (last.reasoning_output_tokens ?? 0)) return
     const rates = fields(event.rate_limits)
     if (rates.limit_id !== 'codex') return
+    const plan = typeof rates.plan_type === 'string' && /^[a-z0-9_-]{1,48}$/i.test(rates.plan_type)
+      ? rates.plan_type.toLowerCase() : undefined
+    if (plan) row.plan = plan
     const weekly = [fields(rates.primary), fields(rates.secondary)].filter(w => w.window_minutes === 10080)
     if (weekly.length !== 1) return
     const used = weekly[0].used_percent
     const resetAt = count(weekly[0].resets_at) * 1000
     if (typeof used !== 'number' || !(used >= 0 && used <= 100) || resetAt <= time || resetAt-time > 604805000) return
-    const plan = typeof rates.plan_type === 'string' && /^[a-z0-9_-]{1,48}$/i.test(rates.plan_type)
-      ? rates.plan_type.toLowerCase() : undefined
     row.weekly = {at:time, resetAt, used, plan}
   }
 
@@ -203,8 +207,9 @@ export class Rollout {
     if (used) {
       this.session.contextUsed = used
       const parts = usage(last)
-      this.context = parts.input + parts.output === used && last.cached_input_tokens === parts.cached
+      this.context = parts.input + parts.output === used && (last.cached_input_tokens ?? 0) === parts.cached
         ? { at: time, ...parts } : undefined
+      this.categories = this.context ? this.profile.snapshot(used) : undefined
     }
     if (!info.total_token_usage) return
     const total = usage(info.total_token_usage)
@@ -217,6 +222,18 @@ export class Rollout {
       cached: Math.max(0, total.cached - prev.cached),
       reasoning: Math.max(0, total.reasoning - prev.reasoning),
     }, true)
+  }
+
+  private compact(at: number, record?: Fields) {
+    const prior = this.compactions.at(-1)
+    if (!record && prior && prior.turn === this.turn && at >= prior.at && at - prior.at <= 5000) return
+    this.compactions.push({
+      at, responseId: identifier(record?.compaction_response_id), turn: this.turn, canonical: !!record,
+    })
+    this.profile.compact(record ?? {})
+    this.categories = undefined
+    this.context = undefined
+    delete this.session.contextUsed
   }
 
   private patches(p: Fields) {
@@ -234,7 +251,9 @@ export class Rollout {
   line(line: Buffer) {
     const tags = line.toString('utf8', 0, 512).matchAll(/"type"\s*:\s*"([^"]+)"/g)
     const tag = tags.next().value?.[1]
-    if (!tag || !['session_meta', 'turn_context', 'token_usage_record', 'event_msg', 'compacted'].includes(tag)) return false
+    if (!tag || !['session_meta', 'turn_context', 'token_usage_record', 'event_msg', 'compacted', 'response_item'].includes(tag)) return false
+    if (tag === 'response_item' && (line.length > 64 * 1024 ||
+        !/^(?:message|(?:function|custom_tool)_call(?:_output)?)$/.test(tags.next().value?.[1] ?? ''))) return false
     if (tag === 'event_msg') {
       const event = tags.next().value?.[1] ?? ''
       if (!/^(?:token_count|(?:task|turn)_(?:started|complete)|turn_aborted|patch_apply_end|item_completed|context_compacted)$/.test(event)) return false
@@ -250,10 +269,15 @@ export class Rollout {
     const time = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
     if (!Number.isFinite(time)) return false
     const session = this.session
+    if (row.type === 'response_item') {
+      if (!p.thread_id || p.thread_id === session.threadId) this.profile.record(p)
+      return true
+    }
     session.updatedAt = Math.max(time, session.updatedAt)
     if (row.type === 'session_meta') {
       this.lastResponse = undefined
       if (p.id && p.id !== session.threadId) return false
+      this.profile.start(p)
       session.provider = provider(p.model_provider)
       const spawn = fields(fields(fields(p.source).subagent).thread_spawn)
       session.parentId = identifier(p.parent_thread_id) ?? identifier(spawn.parent_thread_id) ?? session.parentId
@@ -262,9 +286,7 @@ export class Rollout {
       session.model = model(p.model, session.model)
       if (this.turn && p.turn_id === this.turn.id && !this.turn.records) this.turn.model = session.model
     } else if (row.type === 'compacted') {
-      this.compactions.push({ at: time, responseId: identifier(p.compaction_response_id), turn: this.turn, canonical: true })
-      this.context = undefined
-      delete session.contextUsed
+      this.compact(time, p)
     } else if (row.type === 'token_usage_record') {
       this.record(time, p)
     } else if (row.type === 'event_msg') {
@@ -292,13 +314,13 @@ export class Rollout {
           this.patches(p)
           break
         case 'context_compacted':
-          this.compactions.push({ at: time, turn: this.turn, canonical: false })
+          this.compact(time)
           break
         case 'item_completed': {
           const item = fields(p.item)
           if (item.type === 'FileChange' || item.type === 'file_change') this.patches(item)
           if (item.type === 'ContextCompaction' || item.type === 'context_compaction') {
-            this.compactions.push({ at: time, turn: this.turn, canonical: false })
+            this.compact(time)
           }
           break
         }

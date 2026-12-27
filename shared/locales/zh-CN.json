@@ -2,6 +2,11 @@
   "title": "Codex 控制台",
   "accounts": "账号",
   "businessPremium": "Business Premium",
+  "plans": {
+    "plus": "Plus", "pro": "Pro", "prolite": "Prolite", "promax": "Pro Max", "promore": "Pro More",
+    "free": "Free", "go": "Go", "team": "Team", "business": "Business", "enterprise": "Enterprise",
+    "edu": "Edu", "pro100": "Pro 100", "pro200": "Pro 200", "pro500": "Pro 500"
+  },
   "stats": "用量",
   "resets": "重置追踪",
   "radar": "模型雷达",

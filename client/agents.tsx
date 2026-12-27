@@ -1,24 +1,29 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import {
-  useAgent, useAgents, useTranslation, useWorkspace, useWorkspaceLayout,
+  useAgent, useAgents, useRpc, useTranslation, useWorkspace, useWorkspaceLayout,
   type AgentRef, type Group, type PluginAgentPanelProps, type PluginClientContext,
   type PluginSurfaceProps, type PluginWorkspaceRowBadgeItemProps,
 } from "@getpaseo/plugin/client";
 import { FlatList, Icon, ScrollView, TextInput, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
 import type { SessionStat } from "../shared/types.ts";
+import { dashboardRpc, statsRpc } from "../shared/contracts.ts";
+import { rosterRpc } from "../shared/controls.ts";
+import { reportModel } from "../shared/pricing.ts";
+import { recordedChildren, type Recorded } from "./agentHistory.ts";
 import { agentMessages } from "./agentMessages.ts";
 import { attachments, ExcerptPill, FileBrowser, SubagentActivity } from "./artifacts/index.tsx";
-import { useDashboard, useStats } from "./data.ts";
+import { PageVisible, useDashboard, useStats } from "./data.ts";
 import { useFormat } from "./format.ts";
 import { Button, ConsoleTheme, Notice, ui, Pending, useTheme } from "./ui.tsx";
 
 type State = PluginAgentSnapshot["status"];
-type Filter = State | "all" | "attention";
+type Filter = State | "all" | "attention" | "recorded";
 type Branch = { agent: AgentRef; level: number };
 type Navigation = PluginSurfaceProps["navigation"];
-const filters: Filter[] = ["all", "attention", "running", "initializing", "idle", "error", "closed"];
+const filters: Filter[] = ["all", "attention", "running", "initializing", "idle", "error", "closed", "recorded"];
 const isChild = (a: PluginAgentSnapshot) => a.provider === "codex" && !!a.parentAgentId;
 const running = (a: PluginAgentSnapshot) => a.status === "running" || a.status === "initializing";
 
@@ -56,7 +61,7 @@ function Search({ value, change, label }: { value: string; change: (value: strin
   return <View style={{ ...ui.row, borderRadius: 8, borderWidth: 1, borderColor: c.border, paddingHorizontal: 10 }}>
     <Icon name="Search" size={14} color={c.foregroundMuted} />
     <TextInput accessibilityLabel={label} placeholder={label} placeholderTextColor={c.foregroundMuted}
-      value={value} onChangeText={change} autoCapitalize="none" autoCorrect={false}
+      value={value} onChangeText={change} autoCapitalize="none" autoCorrect={false} maxLength={256}
       style={{ ...ui.grow, color: c.foreground, minHeight: 34, fontSize: small }} />
   </View>;
 }
@@ -117,13 +122,15 @@ function Files({ session, workspace, navigation, overview, ownWorkspace, host }:
   </View>;
 }
 
+function estimate(cost: number, locale: string) {
+  return cost.toLocaleString(locale, {style: "currency", currency: "USD", maximumFractionDigits: cost < 1 ? 6 : 2});
+}
+
 function Billing({ session }: { session: SessionStat }) {
   const { t, locale } = useTranslation(agentMessages);
   const { c, small } = useTheme();
   const { tokens } = useFormat();
-  const amount = session.cost?.toLocaleString(locale, {
-    style: "currency", currency: "USD", maximumFractionDigits: session.cost < 1 ? 6 : 2,
-  });
+  const amount = session.cost == null ? undefined : estimate(session.cost, locale);
   return <View style={{ gap: 4 }}>
     <Text style={{ ...ui.num, color: c.foregroundMuted, fontSize: small }}>
       {t("details.usage", { input: tokens(session.input), cached: tokens(session.cached), output: tokens(session.output),
@@ -137,8 +144,9 @@ function Billing({ session }: { session: SessionStat }) {
   </View>;
 }
 
-function Detail({ id, host, workspace, navigation, panel }: {
+function Detail({ id, host, workspace, navigation, panel, showThread }: {
   id: string; host: string; workspace: string; navigation?: Navigation; panel?: PluginAgentPanelProps;
+  showThread?: ListProps["showThread"];
 }) {
   const { t } = useTranslation(agentMessages);
   const { c, small, base } = useTheme();
@@ -168,13 +176,15 @@ function Detail({ id, host, workspace, navigation, panel }: {
       {panel ? <Text style={{ color: c.foregroundMuted, fontSize: small }}>{t("files.updated", { time: stamp(s.updatedAt) })}</Text> : null}
       <Billing session={s} />
       <Files host={host} session={s} ownWorkspace={s === session} workspace={workspace} navigation={navigation} overview={!!panel} />
-      {panel ? <Button compact icon="ChartColumn" label={t("details.openStats")}
-        onPress={() => panel.openScreen({ screenId: "console", params: { tab: "stats", thread: s.threadId } })} /> : null}
+      {panel || showThread ? <Button compact icon="ChartColumn" label={t("details.openStats")}
+        onPress={() => showThread ? showThread(s.threadId) : panel?.openScreen({ screenId: "console", params: { tab: "stats", thread: s.threadId } })} /> : null}
     </View>)}
   </View>;
 }
 
-function Child({ row: { agent, level }, navigation }: { row: Branch; navigation?: Navigation }) {
+function Child({ row: { agent, level }, navigation, showThread }: {
+  row: Branch; navigation?: Navigation; showThread?: ListProps["showThread"];
+}) {
   const { t } = useTranslation(agentMessages);
   const { stamp, modelName } = useFormat();
   const { c, tiny, small, base } = useTheme();
@@ -215,93 +225,170 @@ function Child({ row: { agent, level }, navigation }: { row: Branch; navigation?
         </View> : null}
         {parentId ? <SubagentActivity parent={parentId} context={{ host: agent.hostId, agentId: agent.id, workspaceId: item.workspaceId }} /> : null}
         <FileBrowser context={{ host: agent.hostId, agentId: agent.id, workspaceId: item.workspaceId, navigation }} />
-        <Detail id={agent.id} host={agent.hostId} workspace={item.workspaceId} navigation={navigation} />
+        <Detail id={agent.id} host={agent.hostId} workspace={item.workspaceId} navigation={navigation} showThread={showThread} />
       </> : null}
     </View>
   );
 }
 
-function RecordedChildren({ panel }: { panel: PluginAgentPanelProps }) {
-  const { t } = useTranslation(agentMessages);
-  const { c, small, base } = useTheme();
+type ListProps = PluginSurfaceProps & {
+  panel?: PluginAgentPanelProps;
+  showThread?: (thread: string) => void;
+};
+
+function RecordedChild({ host, row: { session, parent }, navigation, panel, showThread, active, toggle, filterParent }: {
+  host: string; row: Recorded; navigation?: Navigation; panel?: PluginAgentPanelProps;
+  showThread?: ListProps["showThread"]; active: boolean; toggle: () => void;
+  filterParent?: (thread: string) => void;
+}) {
+  const { t, locale } = useTranslation(agentMessages);
+  const { c, small, base, tiny } = useTheme();
   const { modelName, stamp, tokens } = useFormat();
-  const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<string>();
-  const dashboard = useDashboard(panel.host.id, panel.params.agentId, 30_000);
-  const thread = dashboard.data?.threadId;
-  const stats = useStats(panel.host.id, thread, !!thread);
-  if (dashboard.isPending || thread && stats.isPending) return <Pending />;
-  if (dashboard.isError || thread && stats.isError) return <Notice warning>{t("list.failed")}</Notice>;
-  const children = thread ? stats.data?.sessions.filter(item => item.parentId === thread) : undefined;
-  if (!children?.length) return <Notice icon="Bot">{t("list.noChildren")}</Notice>;
-  const query = search.trim().toLowerCase();
-  const visible = children.filter(item => [item.threadId, modelName(item.model)].some(s => s.toLowerCase().includes(query)));
-  return <FlatList style={ui.grow} data={visible} keyExtractor={item => item.threadId} keyboardShouldPersistTaps="handled"
-    ListHeaderComponent={<View style={{ gap: 10, marginBottom: 12 }}>
-      <Text style={{ color: c.foreground, fontWeight: "600", fontSize: base }}>{t("recorded.title")}</Text>
-      <Search label={t("recorded.search")} value={search} change={setSearch} />
-    </View>}
-    ListEmptyComponent={<Notice>{t("list.noMatch")}</Notice>}
-    renderItem={({ item }) => <View>
-      <Pressable accessibilityRole="button" accessibilityLabel={t("list.details", { name: item.threadId.slice(-6) })}
-      accessibilityState={{expanded: selected === item.threadId}}
-      onPress={() => setSelected(selected === item.threadId ? undefined : item.threadId)}
-      style={{ ...ui.row, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.border }}>
-      <Icon name="GitBranch" color={c.foregroundMuted} size={15} />
+  const label = modelName(reportModel(session.model)) + " · " + session.threadId.slice(-6);
+  const owner = panel
+    ? { id: panel.params.agentId, workspaceId: panel.workspaceId }
+    : parent;
+  const name = parent?.title ?? session.parentId?.slice(-6);
+  return <View style={{ borderBottomWidth: 1, borderColor: c.border }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={t("list.details", { name: label })}
+      accessibilityState={{ expanded: active }} onPress={toggle}
+      style={({ pressed }) => ({ ...ui.row, paddingVertical: 12, opacity: pressed ? 0.65 : 1 })}>
+      <Icon name="GitBranch" color={c.foregroundMuted} size={16} />
       <View style={{ ...ui.grow, gap: 4 }}>
-        <Text style={{ fontSize: base, color: c.foreground }}>{modelName(item.model)} · {item.threadId.slice(-6)}</Text>
-        <Text style={{ fontSize: small, color: c.foregroundMuted }}>{stamp(item.updatedAt)}</Text>
+        <Text numberOfLines={2} style={{ fontSize: base, fontWeight: "600", color: c.foreground }}>{label}</Text>
+        <Text style={{ fontSize: tiny, color: c.foregroundMuted }}>
+          {[stamp(session.updatedAt), session.requests != null && t("details.calls", {n: session.requests.toLocaleString(locale)})].filter(Boolean).join(" · ")}
+        </Text>
+        {!panel && name ? <Text numberOfLines={1} style={{ fontSize: small, color: c.foregroundMuted }}>
+          {t("list.parent", { name })}
+        </Text> : null}
       </View>
-      <Text style={{ ...ui.num, fontSize: small, color: c.foreground }}>{tokens(item.input + item.output)}</Text>
-      <Icon name={selected === item.threadId ? "ChevronUp" : "ChevronDown"} color={c.foregroundMuted} size={14} />
+      <View style={{gap: 4, maxWidth: "36%", alignItems: "flex-end"}}>
+        <Text style={{ ...ui.num, fontSize: small, color: c.foreground }}>{t("details.tokens", {amount: tokens(session.input + session.output)})}</Text>
+        {session.cost != null && !session.unpricedTokens ? <Text style={{ ...ui.num, fontSize: small, color: c.foregroundMuted }}>
+          {estimate(session.cost, locale)}
+        </Text> : null}
+      </View>
+      <Icon name={active ? "ChevronUp" : "ChevronDown"} color={c.foregroundMuted} size={14} />
     </Pressable>
-    {selected === item.threadId ? <View style={{gap: 10, paddingVertical: 10}}>
-      <Billing session={item} />
-      <SubagentActivity parent={panel.params.agentId} childThread={item.threadId}
-        context={{host: panel.host.id, agentId: panel.params.agentId, workspaceId: panel.workspaceId}} />
-      <Button compact icon="ChartColumn" label={t("details.openStats")}
-        onPress={() => panel.openScreen({ screenId: "console", params: { tab: "stats", thread: item.threadId } })} />
+    {active ? <View style={{gap: 10, paddingBottom: 12}}>
+      <Billing session={session} />
+      <View style={ui.wrap}>
+        {showThread ? <Button compact icon="ChartColumn" label={t("details.openStats")}
+          onPress={() => showThread(session.threadId)} /> : null}
+        {!panel && navigation && parent ? <Button compact icon="CornerLeftUp" label={t("recorded.openParent")}
+          onPress={() => navigation.openAgent({agentId: parent.id, serverId: host})} /> : null}
+        {filterParent && session.parentId ? <Button compact icon="ListFilter" label={t("recorded.siblings")}
+          onPress={() => filterParent(session.parentId!)} /> : null}
+      </View>
+      {owner?.workspaceId ? <SubagentActivity parent={owner.id} childThread={session.threadId}
+        context={{host, agentId: owner.id, workspaceId: owner.workspaceId}} /> : null}
     </View> : null}
-    </View>} />;
+  </View>;
 }
 
-export function Agents({ host, navigation, panel }: PluginSurfaceProps & { panel?: PluginAgentPanelProps }) {
-  const { t } = useTranslation(agentMessages);
-  const { c } = useTheme();
+export function Agents({ host, navigation, panel, showThread: onThread }: ListProps) {
+  const { t, locale } = useTranslation(agentMessages);
+  const { c, small } = useTheme();
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
-  const query = search.trim().toLowerCase();
+  const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState<string>();
+  const [family, setFamily] = useState<string>();
+  const needle = search.trim().toLowerCase();
+  useEffect(() => {
+    if (!needle) { setQuery(""); return; }
+    const timer = setTimeout(() => setQuery(needle), 200);
+    return () => clearTimeout(timer);
+  }, [needle]);
   const tree = useAgents({ hosts: [host.id], where: isChild, orderBy: ["lastActivityAt", "desc"], groupBy: a => a.parentAgentId! });
   const list = branches(tree, panel?.params.agentId);
   const ids = new Set(list.map(item => item.agent.id));
+  const enabled = useContext(PageVisible);
+  const roster = useRpc(rosterRpc);
+  const owners = useQuery({
+    queryKey: ["codex-console", host.id, "roster"], queryFn: () => roster({}),
+    staleTime: 15_000, refetchInterval: 30_000, enabled: enabled && (!panel || !!ids.size), retry: 1,
+  });
+  const dashboard = useRpc(dashboardRpc);
+  const agentId = panel?.params.agentId;
+  const parent = useQuery({
+    queryKey: ["codex-console", host.id, "accounts", agentId], queryFn: () => dashboard({agentId}),
+    select: data => data.threadId ?? null,
+    staleTime: 10_000, refetchInterval: 30_000, enabled: enabled && !!panel, retry: 1,
+  });
+  const parentThread = panel ? parent.data ?? undefined : family;
+  const showThread = panel
+    ? (thread: string) => panel.openScreen({screenId: "console", params: {tab: "stats", thread}})
+    : onThread;
+  const liveThreads = new Map(owners.data?.sessions.map(row => [row.id, row.threadId]));
   const groups = useAgents({
     hosts: [host.id],
-    where: a => ids.has(a.id) && (!query || [a.title, a.id, a.model].some(field => field?.toLowerCase().includes(query))),
+    where: a => ids.has(a.id) && (!needle || [a.title, a.id, a.model, liveThreads.get(a.id)].some(field => field?.toLowerCase().includes(needle))),
     groupBy: a => ["all", a.status, ...(a.requiresAttention ? ["attention"] : [])],
   });
   const byState = new Map(groups.map(group => [group.key, group.items]));
   const selected = new Set(byState.get(filter)?.map(item => item.id));
-  const visible = list.filter(branch => selected.has(branch.agent.id));
-  if (!list.length) return panel ? <RecordedChildren panel={panel} /> : <Notice icon="Bot">{t("list.empty")}</Notice>;
+  const read = useRpc(statsRpc);
+  const canRead = !panel || !!parentThread;
+  const history = useInfiniteQuery({
+    queryKey: ["codex-console", host.id, "children", parentThread, query],
+    queryFn: ({pageParam}) => read({scope: "subagent", days: 30, parentThread, sessionOffset: pageParam, sessionSearch: query || undefined}),
+    initialPageParam: 0,
+    getNextPageParam: (page, _, offset) => {
+      const next = offset + page.sessions.length;
+      return page.sessions.length && next < (page.sessionCount ?? 0) ? next : undefined;
+    },
+    staleTime: 15_000, refetchInterval: panel ? 15_000 : 60_000, retry: 1, enabled: enabled && canRead,
+  });
+  const records = canRead && query === needle
+    ? recordedChildren(history.data?.pages.flatMap(page => page.sessions) ?? [], owners.data?.sessions ?? [], family ? new Set() : ids, parentThread)
+    : [];
+  const showRecords = filter === "all" || filter === "recorded";
+  const pending = panel && parent.isPending || canRead && (history.isPending || needle !== query);
+  const failed = panel && parent.isError || canRead && history.isError && !history.isFetchNextPageError;
+  const visible: (Branch | Recorded)[] = family ? [] : list.filter(branch => selected.has(branch.agent.id));
+  if (showRecords) visible.push(...records);
+  const empty = !family && !list.length && !records.length && !needle && !(canRead && history.hasNextPage);
+  const more = showRecords && canRead && query === needle && history.hasNextPage;
   return (
-    <FlatList style={ui.grow} data={visible} keyExtractor={row => row.agent.key} keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingBottom: 24 }}
+    <FlatList key={family ?? "all"} style={ui.grow} data={visible} keyExtractor={row => "agent" in row ? row.agent.key : "thread:" + row.session.threadId}
+      keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}
       ListHeaderComponent={<View style={{ gap: 10, paddingBottom: 12, borderBottomColor: c.border, borderBottomWidth: 1 }}>
-        <Search label={t("list.search")} value={search} change={setSearch} />
-        <View style={ui.wrap}>
-          {filters.map(id => {
-            const count = byState.get(id)?.length ?? 0;
-            if (!count && id !== "all" && id !== filter) return null;
-            const label = id === "all" || id === "attention" ? t(`list.${id}`) : t(`status.${id}`);
-            return <Button compact key={id} label={label + "  " + count} selected={filter === id} onPress={() => setFilter(id)} />;
-          })}
+        <View style={ui.row}>
+          <Text style={{ ...ui.grow, fontSize: small, color: c.foregroundMuted }}>{t("recorded.title")}</Text>
+          <Button compact icon="RefreshCw" label={t("art.refresh")} disabled={canRead && history.isFetching || !!panel && parent.isFetching}
+            onPress={() => {
+              if (panel) void parent.refetch();
+              if (canRead) void history.refetch();
+              if (!panel || ids.size) void owners.refetch();
+            }} />
         </View>
+        <Search label={t(list.length && !family ? "list.search" : "recorded.search")} value={search} change={setSearch} />
+        {family ? <View style={ui.wrap}>
+          <Button compact selected icon="X" label={t("list.parent", {name: family.slice(-6)})} onPress={()=>setFamily(undefined)} />
+        </View> : list.length || filter !== "all" ? <View style={ui.wrap}>
+          {filters.map(id => {
+            const count = (byState.get(id)?.length ?? 0) + (id === "all" || id === "recorded" ? records.length : 0);
+            if (!count && id !== "all" && id !== filter) return null;
+            const label = id === "all" || id === "attention" || id === "recorded" ? t(`list.${id}`) : t(`status.${id}`);
+            return <Button compact key={id} label={label + "  " + count.toLocaleString(locale)} selected={filter === id} onPress={() => setFilter(id)} />;
+          })}
+        </View> : null}
+        {failed ? <Notice warning>{t("list.failed")}</Notice> : null}
       </View>}
-      ListEmptyComponent={<View style={{ gap: 12, paddingVertical: 14 }}>
-        <Notice icon="Search">{t("list.noMatch")}</Notice>
-        <Button label={t("list.clear")} onPress={() => { setFilter("all"); setSearch(""); }} />
+      ListEmptyComponent={showRecords && pending ? <Pending /> : failed || more ? null : <View style={{ gap: 12, paddingVertical: 14 }}>
+        <Notice icon={empty ? "Bot" : "Search"}>{t(empty ? panel ? "list.noChildren" : "list.empty" : "list.noMatch")}</Notice>
+        {!empty ? <Button label={t("list.clear")} onPress={() => { setFilter("all"); setSearch(""); setFamily(undefined); }} /> : null}
       </View>}
-      renderItem={({ item }) => <Child row={item} navigation={navigation} />} />
+      ListFooterComponent={more ? <View style={{ paddingVertical: 12 }}>
+        <Button label={t(history.isFetchNextPageError ? "list.retry" : "recorded.more")} busy={history.isFetchingNextPage}
+          disabled={history.isFetching} onPress={() => void history.fetchNextPage()} />
+      </View> : null}
+      renderItem={({ item }) => "agent" in item ? <Child row={item} navigation={navigation} showThread={showThread} />
+        : <RecordedChild row={item} host={host.id} panel={panel} navigation={navigation} showThread={showThread}
+          filterParent={panel || family ? undefined : id => {setFamily(id); setFilter("all"); setSearch(""); setExpanded(undefined)}}
+          active={expanded === item.session.threadId} toggle={() => setExpanded(expanded === item.session.threadId ? undefined : item.session.threadId)} />} />
   );
 }
 

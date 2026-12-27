@@ -22,7 +22,7 @@ On a phone, connect to the host running the plugin and tap **Codex Console** at 
 
 - In **Accounts**, choose **Show in sidebar** to see an account’s remaining quota without switching sessions. The periods shown depend on the account’s plan and seat.
 - Choose **View usage** to see the weekly estimate in tokens or USD. Select a point on the trend to see how much was left at that time.
-- In **Usage**, filter by model or provider and open a session to see its requests. Set rates in **Model pricing** to estimate costs. Dollar amounts are estimates, not charges.
+- In **Usage**, filter by time, model or provider and open a session to see its requests. If you change plans, your usage stays together and weekly estimates use only samples from the same plan. Set rates in **Model pricing** to estimate costs. Dollar amounts are estimates, not charges.
 
 ![Subscription limits and reset times in Accounts](assets/market/accounts.png)
 

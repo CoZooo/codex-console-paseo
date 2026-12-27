@@ -78,7 +78,8 @@ export class History {
       ]).then(async ([results,actual]) => {
         const sources = results.flatMap(r => r.status === 'fulfilled' ? [r.value] : [])
         const batch = withSessionUsage([...sources,captured],actual)
-        for (const p of batch.points) if (p.resetAt>now) p.plan ??= plans.get(p.id)
+        // 网关归档常没有套餐；当前登录只能用来补刚采集的读数。
+        for (const p of batch.points) if (p.at >= now-120_000 && p.at <= now) p.plan ??= plans.get(p.id)
         let base:Evidence
         try { base=deduplicate([checkpoint(batch,now)]) }
         catch { return deduplicate([batch]) }

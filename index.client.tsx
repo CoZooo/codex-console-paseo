@@ -14,6 +14,7 @@ import { Button, ConsoleTheme, ui, useTheme } from "./client/ui.tsx";
 import { consoleTheme, useAppearance } from "./client/appearance.tsx";
 import { registerTimeline } from "./client/timeline/index.tsx";
 import { registerWorkflow } from "./client/workflow.tsx";
+import { registerBottom } from "./client/bottom/index.tsx";
 import { SessionManager, registerCommands } from "./client/management.tsx";
 import { PricingPanel } from "./client/pricing.tsx";
 import { PricingContext } from "./client/priceLink.tsx";
@@ -73,12 +74,12 @@ function Pages(props:ScreenProps) {
   const [tab,setTab]=useState<Tab>(target)
   const [width,setWidth]=useState(0)
   const [pricing,setPricing]=useState<string|null>(params?.tab==='pricing'?params.model??'':null)
-  const [jump,setJump]=useState<{account?:string}>({account:params?.account})
+  const [jump,setJump]=useState<{account?:string;thread?:string}>({account:params?.account,thread:params?.thread})
   useLayoutEffect(()=>{if (!radar && tab==='radar') setTab('settings')},[radar,tab])
   useLayoutEffect(()=>{
     setTab(target)
     setPricing(params?.tab==='pricing'?params.model??'':null)
-    if (target==='stats') setJump({account:params?.account})
+    if (target==='stats') setJump({account:params?.account,thread:params?.thread})
   },[target,params?.tab,params?.model,params?.thread,params?.account,params?.workspace,params?.agent])
   const compact=layout.compact||width<560
   const showUsage=(account:string)=>{setJump({account});setTab('stats')}
@@ -111,7 +112,8 @@ function Pages(props:ScreenProps) {
                 <Page visible={tab==='sessions'&&pricing===null}>
                   <SessionManager host={host.id} workspace={params?.workspace} focus={params?.agent} navigation={props.navigation}/>
                 </Page>
-                <Page visible={tab==='agents'&&pricing===null}><Agents {...props} theme={theme}/></Page>
+                <Page visible={tab==='agents'&&pricing===null}><Agents {...props} theme={theme}
+                  showThread={thread=>{setJump({thread});setTab('stats')}}/></Page>
               </View>
             </View>
             {pricing!==null?<View style={{position:'absolute',top:0,bottom:0,left:0,right:0,backgroundColor:theme.colors.surface0}}>
@@ -160,7 +162,8 @@ export default function contribute(client: PluginClientContext) {
       id: "usage", title: messages.message("showStats"), icon: "ChartColumn", context: "global",
       onSelect: ({ openScreen }) => openScreen({ screenId: id, params: { tab: "stats" } }),
     }),
-    client.addComposerItem({ id: "account", Component: DraftAccount }),
+    client.addComposerItem({ id: "account", Component: props=><DraftAccount {...props} openScreen={value=>client.openScreen(value)}/> }),
+    registerBottom(client),
     client.addComposerPillItem({ id: "session", title: messages.message("sessionUsage"), Component: AgentAccount }),
   ];
   return () => dispose.forEach(remove => remove());

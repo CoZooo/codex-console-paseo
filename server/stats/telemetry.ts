@@ -2,9 +2,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { PluginServerContext } from '@getpaseo/plugin/server'
 import { telemetryRpc, type Sample, type Telemetry, type TelemetryInput } from '../../shared/telemetry.ts'
-import { windowFor, type Attribution } from './index.ts'
+import { attributionDays, windowFor, type Attribution } from './index.ts'
 import { reportModel } from '../../shared/pricing.ts'
-import type { Bucket, Turn } from './rollout.ts'
+import { add, zero, type Bucket, type Turn } from './rollout.ts'
 import { measured, readGatewayTimings, type Timings } from './timings.ts'
 
 type Health = Telemetry['models'][number] & {
@@ -15,6 +15,34 @@ function health(model: string): Health {
   return {
     model, turns: 0, failed: 0, compactions: 0, traced: 0, retries: 0, retrySamples: 0, errors: 0,
     latency: 0, timed: 0, turnLatency: 0, timedTurns: 0, output: 0, generation: 0,
+  }
+}
+
+function conversationSummary(samples: Sample[], requests: number): NonNullable<Telemetry['summary']> {
+  const totals = zero()
+  let counted = 0, generation = 0, output = 0, peak = 0, latency = 0, timed = 0
+  let visibleOnly = false
+  for (const s of samples) {
+    add(totals, s)
+    if (s.compacted) continue
+    if (s.ttft) {
+      latency += s.ttft
+      timed++
+    }
+    if (s.generationMs && s.speed != null) {
+      generation += s.generationMs
+      output += s.visibleOnly ? s.output - s.reasoning : s.output
+      if (s.visibleOnly) visibleOnly = true
+      peak = Math.max(peak, s.speed)
+      counted++
+    }
+  }
+  return {
+    ...totals, requests, samples: counted,
+    speed: generation ? 1000 * output / generation : undefined,
+    peak: counted ? peak : undefined,
+    firstToken: timed ? latency / timed : undefined,
+    visibleOnly: visibleOnly || undefined,
   }
 }
 
@@ -46,12 +74,17 @@ export async function readTelemetry(roots: string[], input: TelemetryInput,
   const detail: Sample[] = []
   let compactions = 0
   let context: Telemetry['context']
+  let categories: Telemetry['categories']
+  let requests = 0
+  let lastCompactionAt = 0
+  let lastCompactionCall: number | undefined
   for (const { session, rollout, buckets } of entries) {
     if (input.threadId && input.threadId !== session.threadId) continue
     const selected = buckets.filter(matches)
     const filtered = !!(input.weekly || input.accountId || input.provider || input.model)
     if (input.threadId && !filtered && rollout.context && inRange(rollout.context.at)) {
       context = { ...rollout.context }
+      categories = rollout.categories
     }
     const turns = new Map<Turn, number>()
     const valid = new Set<string>()
@@ -82,6 +115,7 @@ export async function readTelemetry(roots: string[], input: TelemetryInput,
         marked.add(item.responseId)
       } else if (filtered && (!item.turn || !eligible(item.turn))) continue
       compactions++
+      lastCompactionAt = Math.max(lastCompactionAt, item.at)
       if (!item.responseId && item.turn?.model && eligible(item.turn)) group(item.turn.model).compactions++
     }
     for (const b of selected) {
@@ -89,10 +123,14 @@ export async function readTelemetry(roots: string[], input: TelemetryInput,
       const matched = id && valid.has(id)
       const sample = sampleOf(b, session.threadId, matched ? timings : emptyTimings,
         !!(matched && marked.has(id)), !!b.turn && eligible(b.turn))
-      if (input.threadId) detail.push(sample)
+      if (input.threadId) {
+        detail.push(sample)
+        if (!b.estimated) requests++
+      }
       const m = group(b.model)
       if (sample.compacted) {
         m.compactions++
+        lastCompactionAt = Math.max(lastCompactionAt, sample.at)
         if (!id || !marked.has(id)) compactions++
       }
       if (sample.success != null) {
@@ -112,11 +150,16 @@ export async function readTelemetry(roots: string[], input: TelemetryInput,
         m.generation += sample.generationMs
       }
     }
+    if (input.threadId && lastCompactionAt && !filtered && !input.range && input.days == null) {
+      const count = selected.filter((b, i) => !b.estimated && !detail[i].compacted && b.updatedAt < lastCompactionAt).length
+      if (count) lastCompactionCall = count
+    }
   }
   const audit = detail.slice().reverse().sort((a, b) => b.at - a.at)
   const offset = input.offset ?? 0
   return {
-    context, compactions,
+    context, categories, compactions, lastCompactionCall,
+    summary: input.threadId && detail.length ? conversationSummary(detail, requests) : undefined,
     models: [...models.values()].map(({ latency, timed, turnLatency, timedTurns, output, generation, ...m }) => ({
       ...m, firstToken: timed ? latency / timed : undefined, turnFirstToken: timedTurns ? turnLatency / timedTurns : undefined,
       speed: generation ? output * 1000 / generation : undefined,
@@ -132,7 +175,7 @@ export function registerTelemetry(server: PluginServerContext,
   owners?: (id?: string, weekly?: boolean, days?:number) => Promise<Attribution | undefined>,
   roots = [process.env.CODEX_HOME || join(homedir(), '.codex')]) {
   server.handle(telemetryRpc, async input => {
-    const [samples, attribution] = await Promise.all([readGatewayTimings(), owners?.(input.accountId, input.weekly,input.days)])
+    const [samples, attribution] = await Promise.all([readGatewayTimings(), owners?.(input.accountId, input.weekly,attributionDays(input))])
     return readTelemetry(roots, input, samples, attribution)
   })
   return () => {}

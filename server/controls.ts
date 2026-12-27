@@ -157,8 +157,10 @@ export class Controls {
         const workspaceId=agent.workspaceId??null
         const w=workspaceId ? workspaces.get(workspaceId) : undefined
         const scoped=selected==='default' ? w?.choice??'default' : selected
+        const thread=agent.runtimeInfo?.sessionId
         sessions.push({
           id:agent.id,title:agent.title||agent.id.slice(-8),workspaceId,workspace:w?.title||agent.cwd,
+          threadId:thread && /^[\w.-]{1,100}$/.test(thread) ? thread : undefined,
           selected,pending:pending.success?pending.data:undefined,
           accountId:b?.active??(b?this.gateway.target(b):choiceOf(scoped))??null,
           managed:!!b||selected!=='gateway',running:!!agent.activeTurn||agent.status==='running'||agent.status==='initializing',

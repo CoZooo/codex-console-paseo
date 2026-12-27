@@ -230,3 +230,93 @@ test('trend honors plan changes, a closed calibration and the last actual observ
   assert.equal(b.weekly!.trend!.at(-1)?.remaining,2000000)
   assert.equal(b.weekly!.sampleRequests,5)
 })
+
+const probe = (min:number,used:number,plan:string,origin=start) => ({...point(min,used,origin),plan})
+const account = (plan:string):Account => ({
+  id:owner,plan,label:'Test',kind:'chatgpt',sources:['codex-plus'],status:'ready',windows:[],
+})
+
+test('an upgrade and downgrade in one window keep separate samples, trends and calibrations',()=>{
+  const points = [
+    probe(0,0,'Prolite'),probe(8,8,'pro_lite'),probe(9,4,'Pro'),probe(12,5,'pro'),probe(15,6,'PRO'),
+    probe(16,12,'prolite'),probe(19,15,'ChatGPT Pro Lite'),probe(22,18,'prolite'),
+  ]
+  const data = {points,requests:requests(22)}
+  const calibration = {resetAt:start+week,start,end:start+8*minute,plan:'prolite'}
+  const cache = new Map()
+  const upgraded = account('pro')
+  enrich([upgraded],data,prices,start+15*minute,{[owner]:calibration},cache)
+  assert.equal(upgraded.weekly?.calibration,undefined)
+  assert.equal(upgraded.weekly?.capacity,30_000_000)
+  assert.deepEqual(upgraded.weekly?.trend?.map(p=>p.capacity),[30_000_000,30_000_000])
+  const back = account('Prolite')
+  enrich([back],data,prices,start+16*minute,{[owner]:calibration},cache)
+  assert.equal(back.weekly?.historical,true)
+  assert.equal(back.weekly?.capacity,10_000_000)
+  assert.equal(back.weekly?.used,12)
+  assert.equal(back.weekly?.calibration,undefined)
+  const active = account('prolite')
+  enrich([active],data,prices,start+22*minute,{[owner]:{...calibration,plan:undefined}},cache)
+  assert.equal(active.weekly?.calibration,undefined)
+  assert.equal(active.weekly?.sampleRequests,6)
+  assert.equal(active.weekly?.dollars?.toFixed(2),'22.00')
+  assert.deepEqual(active.weekly?.trend?.map(p=>p.at),[start+19*minute,start+22*minute])
+  assert.equal(data.requests.length,22)
+})
+
+test('mixed past weeks use only the selected plan, including the dollar to token conversion',()=>{
+  const old = start-week
+  const points = [
+    probe(0,0,'Pro',old),probe(8,4,'Pro',old),probe(9,8,'Prolite',old),probe(17,16,'Prolite',old),
+    probe(0,0,'Pro'),probe(10,5,'Pro'),probe(11,10,'Prolite'),probe(12,11,'Prolite'),
+  ]
+  const rows = [...requests(17,old), ...requests(10).map(r=>({...r,model:'expensive'})),...requests(1,start,11)]
+  const result = weeklyEstimate(points,rows,{...prices,expensive:{input:50,cached:50,output:80}})!
+  assert.equal(result.historical,true)
+  assert.equal(result.capacity,10_000_000)
+  assert.equal(result.remaining,8_900_000)
+  assert.equal(result.sampleRequests,8)
+  assert.equal(result.dollars?.toFixed(2),'22.00')
+  assert.equal(weeklyEstimate(points.map(p=>p.at<start?{...p,plan:'self_serve_business_prolite'}:p),rows,prices)?.capacity,undefined)
+})
+
+test('a conflicting request cuts the interval even if the next observation has already switched back',()=>{
+  const points=[probe(0,0,'Prolite'),probe(4,2,'Prolite'),probe(8,4,'Prolite'),probe(11,7,'Prolite')]
+  const rows=requests(11).map((r,i)=>({...r,plan:i===5?'pro':'prolite'}))
+  const result=weeklyEstimate(points,rows,prices)!
+  assert.equal(result.sampleRequests,3)
+  assert.equal(result.capacity,10_000_000)
+  assert.equal(result.sampleStart,start+8*minute)
+  assert.equal(result.samplePercent,3)
+  const current=account('pro')
+  enrich([current],{points,requests:rows},prices,start+12*minute)
+  assert.equal(current.weekly,undefined)
+})
+
+test('switching plans on a different reset still separates the two matching readings',()=>{
+  const points=[probe(0,0,'Prolite'),probe(4,2,'Prolite'),probe(6,1,'Pro',start+minute),
+    probe(8,4,'Prolite'),probe(11,7,'Prolite')]
+  const result=weeklyEstimate(points,requests(11),prices)!
+  assert.equal(result.sampleRequests,3)
+  assert.equal(result.sampleStart,start+8*minute)
+  assert.equal(result.capacity,10_000_000)
+  const stale=account('prolite')
+  enrich([stale],{points:points.slice(0,3),requests:requests(6)},prices,start+7*minute)
+  assert.equal(stale.weekly,undefined)
+})
+
+test('unlabelled observations and imported calls cannot bridge a plan switch or replace earlier evidence',()=>{
+  const original = probe(0,0,'Prolite')
+  const data=deduplicate([
+    {points:[original],requests:[]},
+    {points:[{...original,plan:'Pro'}, {...point(4,10),plan:undefined},probe(8,12,'pro'),probe(11,13,'Pro')],
+      requests:requests(11)},
+  ])
+  assert.equal(data.points[0].plan,'Prolite')
+  data.requests.push({...requests(1,start,10)[0],requestId:'device',plan:'prolite',imported:true})
+  const result=weeklyEstimate(data.points,data.requests,prices)!
+  assert.equal(result.sampleRequests,3)
+  assert.equal(result.importedRequests,0)
+  assert.equal(result.samplePercent,1)
+  assert.equal(result.capacity,30_000_000)
+})

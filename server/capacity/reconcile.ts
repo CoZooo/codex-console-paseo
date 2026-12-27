@@ -81,24 +81,33 @@ export async function reconcile(local:Evidence,actual:NativeIndex,now:number,ide
 
   const plans=new Map(identities.map(i=>[i.id,i.credentials.find(c=>c.plan)?.plan]))
   for(const p of old.points) p.plan??=plans.get(p.id)
+  // 同一快照优先保留当时入库的套餐，避免被归档登录的当前套餐覆盖。
   const base=deduplicate([local,{points:[...old.points,...magpie.points],requests:[]}])
   for (const [id,owner] of inferByWindow(base,actual,now,identities)) {
     if (!known.has(id)) known.set(id,owner)
   }
   corroborateHistory(actual,known,magpie.points,old.points,now)
-  const extra=await inferByRelay(identities,actual,known,now).catch(()=>new Map<string,string>())
+  const extra=await inferByRelay(identities,actual,known,now,undefined,local.points).catch(()=>new Map<string,string>())
   confirmSameRoute(actual,old.days,known)
   for(const [id,owner] of extra) if(!known.has(id))known.set(id,owner)
   const indexed=new Set(local.requests.map(r=>r.requestId))
+  const plansByRequest=new Map<string,string>()
   const recovered:Usage[]=[]
   for (const [responseId,usage] of actual) {
     if(!usage) continue
     const requestId=digest(responseId)
     const id=known.get(requestId)
-    if (!id || indexed.has(requestId)) continue
-    recovered.push({requestId,id,at:usage.at,model:usage.model,input:usage.input,cached:usage.cached,output:usage.output})
+    if (!id) continue
+    const plan=usage.weekly?.plan ?? usage.plan
+    if (indexed.has(requestId)) {
+      if (plan) plansByRequest.set(requestId,plan)
+      continue
+    }
+    recovered.push({requestId,id,at:usage.at,model:usage.model,input:usage.input,cached:usage.cached,output:usage.output,plan})
   }
-  const combined={points:base.points,requests:[...local.requests,...recovered.filter(r=>r.at>=now-4*week)]}
+  const tagged=local.requests.map(r=>plansByRequest.has(r.requestId)?{...r,plan:plansByRequest.get(r.requestId)}:r)
+  // 归档登录的套餐只帮助识别旧请求，不是当时的容量观测。
+  const combined={points:local.points,requests:[...tagged,...recovered.filter(r=>r.at>=now-4*week)]}
   // 从会话补的观测仅用于当次估算。下次核对身份时仍须依靠独立的账号快照。
   const readings=responseObservations(combined,actual,now)
   return {recovered,evidence:deduplicate([combined,{points:readings,requests:[]}])}

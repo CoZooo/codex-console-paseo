@@ -37,6 +37,7 @@
     "restoreAuto": "Restore automatic display"
   },
   "choice": {
+    "quota": "Account limits",
     "original": "Use Codex settings",
     "restore": "Switch back to Codex settings",
     "gateway": "Use the provider or gateway currently configured in Codex.",

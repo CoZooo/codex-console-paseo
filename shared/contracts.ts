@@ -1,6 +1,7 @@
 import { defineRpc } from '@getpaseo/plugin'
 import { z } from 'zod'
 import { resetHint } from './resets.ts'
+import { usageRange } from './usageRange.ts'
 
 const id = z.string().min(1).max(256)
 const target = z.object({agentId: id.optional()})
@@ -13,7 +14,7 @@ export const policy = {
   threshold: z.number().int().min(0).max(50),
 }
 const amount = z.number().min(0).max(1e6)
-export const calibration = z.object({start:z.number(),end:z.number().optional(),resetAt:z.number()})
+export const calibration = z.object({start:z.number(),end:z.number().optional(),resetAt:z.number(),plan:z.string().optional()})
 export const calibrationRpc = defineRpc({
   name:'console.calibration',input:z.object({id,action:z.enum(['start','finish','clear'])}),
   output:z.object({ok:z.boolean()}),
@@ -66,6 +67,9 @@ const output = z.object({
   threadId: id.optional(), recommendedId: id.optional(), enabled: z.boolean(),
   managed: z.boolean().optional(), rotation: z.boolean(),
   nativeContext:z.boolean().optional(),
+  nativeUsed:z.number().int().nonnegative().optional(),
+  nativeSize:z.number().int().positive().optional(),
+  lastAccountId:id.optional(),
 })
 const counts = {input: z.number(), cached: z.number(), output: z.number(), reasoning: z.number()}
 export const dashboardRpc = defineRpc({name: 'console.dashboard', input: target.extend({includeTrend:z.boolean().optional()}), output})
@@ -92,6 +96,7 @@ export const resetPricingRpc = defineRpc({
   name:'console.reset-pricing',input:z.object({confirm:z.literal(true)}),output:z.object({ok:z.boolean()}),
 })
 const filter = z.object({
+  range:usageRange.optional(),
   weekly:z.boolean().optional(),scope:z.enum(['main','subagent']).optional(),
   sort:z.enum(['recent','tokens','cost']).optional(),
   accountId:id.optional(),
@@ -112,7 +117,10 @@ const trend={input:z.number().optional(),cached:z.number().optional(),output:z.n
   speed:z.number().optional(),ttft:z.number().optional()}
 export const statsRpc = defineRpc({
   name: 'console.stats',
-  input:filter.extend({threadId:id.optional()}),
+  input:filter.extend({
+    threadId:id.optional(), parentThread:id.optional(), sessionSearch:id.optional(),
+    sessionOffset:z.number().int().nonnegative().optional(),
+  }),
   output: z.object({
     ...counts,...billing,prices:z.record(z.string(),price).optional(),
     byProvider:z.array(z.object({...billing,provider:z.string().optional(),tokens:z.number()})).optional(),

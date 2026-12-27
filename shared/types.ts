@@ -58,7 +58,7 @@ export type Weekly = {
   sampleOutput?:number
   sampleUsed?:number
   importedRequests?:number
-  calibration?:{start:number;end?:number;resetAt:number}
+  calibration?:{start:number;end?:number;resetAt:number;plan?:string}
   intervals?:{from:number;to:number;usedFrom:number;usedTo:number;requests:number;tokens:number;included:boolean}[]
   confidence?:'low'|'medium'|'high'|'insufficient'
   sampleRequests?:number
@@ -94,6 +94,9 @@ export type Dashboard = {
   enabled: boolean
   managed?: boolean
   nativeContext?: boolean
+  nativeUsed?: number
+  nativeSize?: number
+  lastAccountId?: string
   rotation: boolean
   displayId: string | null
   shownId?: string

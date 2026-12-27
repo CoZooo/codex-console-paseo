@@ -21,7 +21,7 @@ function WorkflowSelect({ host }: PluginComposerItemProps) {
   if (composer.agent.provider !== 'codex' || !config.data) return null
   const current = capture(composer.agent)
   const live = composer.context === 'agent'
-  if (live && !current) return null
+  if (live && (!config.data.appearance.showPresetCapture || !current)) return null
   const presets = config.data.workflow
   return <Select title={t(live ? 'capture' : 'profiles')} icon="ListChecks" value="current"
     options={[

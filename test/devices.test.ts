@@ -96,6 +96,26 @@ test('rejects another workspace, cycle or plan and stops using imports after a r
   assert.equal(mergeDevices(usage(0,id,'pro'),now,sink.root).requests.length,0)
 })
 
+test('device exchanges stay in the current stint after changing plan twice with the same reset',async()=>{
+  const history=usage(5,id,'Pro_Lite')
+  const [first,,other,,last]=history.requests
+  other.plan='Pro'
+  last.plan='prolite'
+  history.points.push({...history.points[0],at:last.at-100,used:8})
+  const source=await device(history)
+  const report=await source.inspect()
+  assert.equal(report.local,1)
+  const packet=await source.copy()
+  const sink=await device(usage(0,id,'prolite'))
+  assert.equal((await sink.import(packet)).added,1)
+  const [row]=sink.merged().requests
+  assert.equal(row.requestId,last.requestId)
+  assert.equal(row.plan,'prolite')
+  const earlier=usage(1,id,'prolite')
+  earlier.requests[0]={...first,requestId:hash('another device')}
+  assert.equal((await source.import(await (await device(earlier)).copy())).status,'cycle')
+})
+
 test('invalid checksum, impossible counts, duplicate IDs and compressed oversize are rejected before merge',async()=>{
   const sink=await device(usage(0))
   const packet=await (await device(usage(5))).copy()

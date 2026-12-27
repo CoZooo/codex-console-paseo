@@ -11,7 +11,8 @@ export const appearance = z.object({
   showAgents:z.boolean().default(true),
   showContext:z.boolean().default(true),
   showSpeed:z.boolean().default(true),
-  showWhenNative:z.boolean().default(false),
+  showWhenNative:z.boolean().default(true),
+  showPresetCapture:z.boolean().default(false),
 })
 export type Appearance = z.output<typeof appearance>
 const phase = z.object({model:z.string().max(150).default(''),thinking:z.string().max(60).default('')})
@@ -28,7 +29,7 @@ export const settingsRpc = defineRpc({
   output:z.object({appearance,workflow}),
 })
 const session = z.object({
-  id,title:z.string(),workspaceId:id.nullable(),workspace:z.string(),
+  id,title:z.string(),workspaceId:id.nullable(),workspace:z.string(),threadId:id.optional(),
   accountId:id.nullable(), selected:routeChoice, pending:routeChoice.optional(),
   running:z.boolean(),managed:z.boolean(),
 })
@@ -48,5 +49,6 @@ export const migrateRpc = defineRpc({
   output:z.object({applied:z.array(id),queued:z.array(id),skipped:z.array(id)}),
 })
 export const accountKey='codexConsoleAccountId'
+export const composerAgentKey='codexConsoleAgentId'
 export const pendingKey='codexConsolePendingAccountId'
 export const workspaceKey='codexConsoleWorkspaceAccountId'

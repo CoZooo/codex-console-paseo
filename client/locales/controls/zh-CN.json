@@ -37,6 +37,7 @@
     "restoreAuto": "恢复自动展示"
   },
   "choice": {
+    "quota": "账号额度",
     "original": "沿用 Codex 配置",
     "restore": "改回 Codex 配置",
     "gateway": "使用 Codex 当前配置的供应商或网关。",

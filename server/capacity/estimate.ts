@@ -1,4 +1,5 @@
 import { segments } from './intervals.ts'
+import { planKey } from './plans.ts'
 import { estimate as priceFor, pricingKey, validModel } from '../../shared/pricing.ts'
 import type { Account, CapacityReading, Price, Weekly } from '../../shared/types.ts'
 import { acceptsWindow, quotaWindows } from '../../shared/quota.ts'
@@ -20,6 +21,7 @@ function uniqueRequests(rows: Iterable<Usage>) {
     if (prev === undefined) unique.set(row.requestId, row)
     else if (prev && (prev.id !== row.id || prev.input !== row.input ||
       prev.output !== row.output || prev.cached !== row.cached)) unique.set(row.requestId, null)
+    else if (prev && !prev.plan && row.plan) unique.set(row.requestId,{...prev,plan:row.plan})
   }
   return [...unique.values()].filter((r): r is Usage => !!r).sort((a, b) => a.at - b.at)
 }
@@ -34,7 +36,10 @@ export function deduplicate(sources: Evidence[]): Evidence {
   const points = new Map<string, Point>()
   for (const source of sources) {
     for (const point of source.points) {
-      if (valid(point)) points.set([point.id, point.minutes, point.at, point.resetAt].join(':'), point)
+      if (!valid(point)) continue
+      const key = [point.id, point.minutes, point.at, point.resetAt].join(':')
+      const prior = points.get(key)
+      if (!prior || !prior.plan && point.plan) points.set(key,point)
     }
   }
   return {
@@ -45,11 +50,16 @@ export function deduplicate(sources: Evidence[]): Evidence {
 
 type Cycle = { reset: number; observations: Map<number, Point> }
 
-function cycles(points: Point[], latest: Point, now: number) {
+function cycles(points: Point[], calls: Usage[], latest: Point, now: number) {
   const current: Cycle = { reset: latest.resetAt, observations: new Map() }
   const history: Cycle[] = []
   const eligible = points.filter(p => p.id === latest.id && p.minutes === 10080 &&
     p.at <= latest.at && p.resetAt > now - LOOKBACK && valid(p))
+  const plan = planKey(latest.plan)
+  // 升降档有时连重置时间也会变，必须在按周期分组之前保留切换边界。
+  const breaks = eligible.filter(p=>p.plan && planKey(p.plan)!==plan).map(p=>p.at)
+  for (const r of calls) if (!r.imported && r.plan && planKey(r.plan)!==plan) breaks.push(r.at)
+  breaks.sort((a,b)=>a-b)
   for (const p of eligible.sort((a, b) => b.resetAt - a.resetAt)) {
     let cycle = current
     if (Math.abs(p.resetAt - latest.resetAt) > RESET_SKEW) {
@@ -63,7 +73,7 @@ function cycles(points: Point[], latest: Point, now: number) {
     cycle.observations.set(p.at, p)
   }
   current.observations.set(latest.at, latest)
-  return { current, history }
+  return { current, history, breaks, plan }
 }
 
 function confidence(percent: number, requests: number): NonNullable<Weekly['confidence']> {
@@ -73,14 +83,33 @@ function confidence(percent: number, requests: number): NonNullable<Weekly['conf
   return 'insufficient'
 }
 
-function evaluate(cycle: Cycle, calls: Usage[], prices: Record<string, Price>, plan?: string) {
+function periods(cycle: Cycle, breaks: number[], plan?: string) {
   const points = [...cycle.observations.values()].sort((a, b) => a.at - b.at)
-  if (plan) {
-    const incompatible = points.findLastIndex(p => !!p.plan && p.plan.trim().toLowerCase() !== plan)
-    if (incompatible >= 0) points.splice(0, incompatible + 1)
+  const periods: Point[][] = []
+  let active: Point[] | undefined
+  let next = 0
+  for (const point of points) {
+    while (next < breaks.length && breaks[next] <= point.at) {
+      active = undefined
+      next++
+    }
+    if (planKey(point.plan) !== plan) continue
+    if (!active) periods.push(active = [])
+    active.push(point)
   }
-  const end = points.at(-1)?.at ?? -Infinity
-  const rows = calls.filter(r => r.at >= cycle.reset - WEEK - RESET_SKEW && r.at <= end && r.at < cycle.reset)
+  return periods
+}
+
+function sampleRows(points: Point[], calls: Usage[]) {
+  const first = points[0], last = points.at(-1)
+  if (!first || !last) return []
+  const plan = planKey(last.plan)
+  return calls.filter(r => r.at >= first.at && r.at <= last.at && r.at < last.resetAt &&
+    (!r.plan || planKey(r.plan) === plan) && (r.startedAt == null || r.startedAt >= first.at))
+}
+
+function evaluate(points: Point[], calls: Usage[], prices: Record<string, Price>) {
+  const rows = sampleRows(points, calls)
   let sampleTokens = 0, samplePercent = 0, sampleRequests = 0
   let externalPercent = 0, sampleInput=0, sampleCached=0, sampleOutput=0, importedRequests=0
   const intervals:NonNullable<Weekly['intervals']>=[]
@@ -134,22 +163,20 @@ function evaluate(cycle: Cycle, calls: Usage[], prices: Record<string, Price>, p
 
 function estimate(points: Point[], rows: Usage[], prices: Record<string, Price>, latest: Point, now: number, selected?:Weekly['calibration']) {
   const { used, resetAt, at: updatedAt } = latest
-  const { current, history } = cycles(points, latest, now)
-  const calibration=selected && Math.abs(selected.resetAt-resetAt)<=RESET_SKEW ? selected : undefined
-  if(calibration) {
-    for(const time of current.observations.keys()) {
-      if(time<calibration.start || time>(calibration.end??now)) current.observations.delete(time)
-    }
-  }
-  const plan = latest.plan?.trim().toLowerCase()
-  let sample = evaluate(current, rows, prices, plan)
+  const { current, history, breaks, plan } = cycles(points,rows,latest,now)
+  const prior = periods(current,breaks,plan)
+  const active = prior.pop() ?? []
+  const calibration = selected && Math.abs(selected.resetAt-resetAt)<=RESET_SKEW &&
+    (!selected.plan || planKey(selected.plan)===plan) &&
+    active.some(p=>p.at===selected.start) ? selected : undefined
+  const sampling = calibration ? active.filter(p=>p.at>=calibration.start && p.at<=(calibration.end??now)) : active
+  let sample = evaluate(sampling,rows,prices)
   let historical = false
   if (!calibration && sample.confidence === 'insufficient' && plan) {
-    for (const candidate of history) {
-      if (candidate.observations.size < 2) continue
-      const previousPlan = [...candidate.observations.values()].find(p => p.plan)?.plan?.trim().toLowerCase()
-      if (plan !== previousPlan) continue
-      const old = evaluate(candidate, rows, prices, plan)
+    const candidates = [...prior.reverse(), ...history.flatMap(c=>periods(c,breaks,plan).reverse())]
+    for (const candidate of candidates) {
+      if (candidate.length < 2) continue
+      const old = evaluate(candidate,rows,prices)
       if (old.confidence !== 'high' && old.confidence !== 'medium') continue
       sample = old
       historical = true
@@ -173,8 +200,7 @@ function estimate(points: Point[], rows: Usage[], prices: Record<string, Price>,
     result.dollarsLeft = result.dollars * remaining
     if (historical) {
       let tokens=0, spent=0
-      for (const r of rows) {
-        if (r.at < resetAt - WEEK || r.at > now || r.at >= resetAt) continue
+      for (const r of sampleRows(active,rows)) {
         const amount=priceFor(r,prices)
         if(amount===undefined) continue
         tokens+=r.input+r.output
@@ -198,18 +224,9 @@ export function weeklyEstimate(points: Point[], rows: Usage[], prices: Record<st
 export type TrendCache = Map<string,{key:string; readings:CapacityReading[]}>
 
 function capacityTrend(points:Point[], rows:Usage[], prices:Record<string, Price>, latest:Point, week:Weekly) {
-  const plan = latest.plan?.trim().toLowerCase()
-  const observations = new Map<number,Point>()
-  for (const p of points) {
-    if (p.minutes !== 10080 || p.at > latest.at || p.at < (week.calibration?.start ?? 0)
-      || Math.abs(p.resetAt - latest.resetAt) > RESET_SKEW) continue
-    observations.set(p.at,p)
-  }
-  observations.set(latest.at,latest)
-  const ordered = [...observations.values()].sort((a,b)=>a.at-b.at)
-  const changed = ordered.findLastIndex(p=>plan && p.plan && p.plan.trim().toLowerCase() !== plan)
-  const current = ordered.slice(changed+1)
-  const calls = rows.filter(r=>r.at >= latest.resetAt - WEEK - RESET_SKEW && r.at <= latest.at)
+  const {current:cycle,breaks,plan} = cycles(points,rows,latest,latest.at)
+  const current = (periods(cycle,breaks,plan).at(-1)??[]).filter(p=>p.at>=(week.calibration?.start??0))
+  const calls = sampleRows(current,rows)
   const readings:CapacityReading[] = []
   // 仅回放本周期真实快照；每次只用截至该时刻完成的请求，避免后来的用量改写早先的估算。
   const count = Math.min(current.length-1,24)
@@ -237,10 +254,13 @@ export function enrich(accounts: Account[], history: Evidence, prices: Record<st
     const recent = points.filter(p => p.resetAt > now).sort((a, b) => a.at - b.at)
     // 完整配额快照缺少的窗口，不能用更早的会话记录补回。
     const reported = new Set(account.windows.map(w=>w.minutes))
-    const eligible = recent.filter(p=>
-      !account.updatedAt || !reported.size || reported.has(p.minutes) || p.at>account.updatedAt)
+    account.plan ??= recent.findLast(p=>p.minutes===10080 && !!p.plan)?.plan
+    const plan = planKey(account.plan)
+    const changed = recent.findLastIndex(p=>p.minutes===10080 && p.plan && planKey(p.plan)!==plan)
+    const eligible = recent.slice(changed+1).filter(p=>
+      (!plan || !p.plan || planKey(p.plan)===plan) &&
+      (!account.updatedAt || !reported.size || reported.has(p.minutes) || p.at>account.updatedAt))
     const latest = eligible.findLast(p=>p.minutes===10080)
-    account.plan ??= latest?.plan
     const live = quotaWindows(account.plan,eligible)
     if (latest) {
       const rows = history.requests.filter(r => r.id === account.id && r.at >= now - LOOKBACK - WEEK && r.at <= now)

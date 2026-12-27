@@ -7,19 +7,20 @@ import { readGatewayTimings } from './server/stats/timings.ts'
 import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { z } from 'zod'
+import { usageSource } from './server/usage.ts'
 import { dashboardRpc, enableRpc, excludeRpc, refreshRpc, rotationRpc, selectRpc, statsRpc } from './shared/contracts.ts'
 import type { Dashboard } from './shared/types.ts'
 import { displayRpc, editRpc, policyRpc, auditRpc, priceRpc } from './shared/contracts.ts'
 import { Directory, shownAccount } from './server/routing.ts'
 import { History } from './server/capacity/index.ts'
+import { planKey } from './server/capacity/plans.ts'
 import { Gateway } from './server/gateway.ts'
 import { Preferences } from './server/preferences.ts'
 import { ResetTracker } from './server/resets/index.ts'
 import { registerRadar } from './server/radar/index.ts'
 import { launch } from './server/launch.ts'
 import { proxyHost, systemProxy } from './server/proxy.ts'
-import { readStats, readAudit, windowFor } from './server/stats/index.ts'
+import { attributionDays, readStats, readAudit, windowFor, invalidateStats } from './server/stats/index.ts'
 import { registerArtifacts } from './server/artifacts/index.ts'
 import { registerTelemetry } from './server/stats/telemetry.ts'
 import { appendRoute } from './server/timeline/index.ts'
@@ -78,6 +79,16 @@ export default function contribute(server: PluginServerContext) {
     if (settings.invalid) issues.push('invalidSettings')
     const binding = agentId ? gateway.forAgent(agentId) : undefined
     const selected = agent ? choiceOf(agent.metadata?.[key]) : binding?.choice
+    const threadId=agent?.runtimeInfo?.sessionId || undefined
+    const nativeUsed=agent?.lastUsage?.contextWindowUsedTokens
+    const nativeSize=agent?.lastUsage?.contextWindowMaxTokens
+    let lastAccountId:string|undefined
+    if (threadId && !binding?.active) {
+      const {entries,owner}=await windowFor(roots,{days:30},await history.attribution())
+      const latest=entries.find(e=>e.session.threadId===threadId)?.buckets.at(-1)
+      const id=latest && owner(latest)
+      if (id && accounts.some(a=>a.id===id)) lastAccountId=id
+    }
     return {
       defaultId:binding?.workspaceChoice===undefined ? prefs.defaultId : binding.workspaceChoice,
       enabled:prefs.enabled, rotation:prefs.rotation,
@@ -88,7 +99,9 @@ export default function contribute(server: PluginServerContext) {
       agentChoice:selected, activeId:binding?.active, managed:!!binding,
       pendingChoice:routeChoice.safeParse(agent?.metadata?.[pendingKey]).data,
       nativeContext:!!(agent?.lastUsage?.contextWindowMaxTokens && agent.lastUsage.contextWindowUsedTokens != null),
-      threadId:agent?.runtimeInfo?.sessionId || undefined,
+      nativeUsed:typeof nativeUsed==='number' && nativeUsed>=0 && Number.isSafeInteger(nativeUsed)?nativeUsed:undefined,
+      nativeSize:typeof nativeSize==='number' && nativeSize>0 && Number.isSafeInteger(nativeSize)?nativeSize:undefined,
+      threadId,lastAccountId,
     }
   }
 
@@ -191,10 +204,12 @@ export default function contribute(server: PluginServerContext) {
         throw new Error(message('noLimits'))
       const resetAt=window.resetAt
       const at=reading.updatedAt
-      if(action==='finish' && (!existing || Math.abs(existing.resetAt-resetAt)>5000 || at<=existing.start)) throw new Error(message('noLimits'))
-      await directory.snapshot()
+      const account=(await directory.snapshot()).accounts.find(a=>a.id===id)
+      const plan=planKey(reading.plan ?? account?.plan)
+      if(action==='finish' && (!existing || Math.abs(existing.resetAt-resetAt)>5000 || at<=existing.start ||
+        existing.plan && planKey(existing.plan)!==plan || account?.weekly?.calibration?.start!==existing.start)) throw new Error(message('noLimits'))
       await settings.update(p=>({calibrations:{...p.calibrations,[id]:
-        action==='start'?{start:at,resetAt}:{start:existing.start,end:at,resetAt}}}))
+        action==='start'?{start:at,resetAt,plan}:{start:existing.start,end:at,resetAt,plan}}}))
     } else {
       await settings.update(p=>{
         const calibrations={...p.calibrations}
@@ -227,38 +242,14 @@ export default function contribute(server: PluginServerContext) {
     const resets = new Map(accounts.flatMap(a=>a.weekly?.resetAt ? [[a.id,a.weekly.resetAt] as const] : []))
     return {owners,resets}
   }
-  server.handle(auditRpc, async input => readAudit(roots,input,(await settings.read()).prices,await owners(input.accountId,input.weekly,input.days)))
+  server.handle(auditRpc, async input => readAudit(roots,input,(await settings.read()).prices,await owners(input.accountId,input.weekly,attributionDays(input))))
   server.handle(statsRpc, async ({threadId,...filters}) =>
-    readStats(roots,threadId,filters,(await settings.read()).prices,await owners(filters.accountId,filters.weekly,filters.days),await readGatewayTimings()))
+    readStats(roots,threadId,filters,(await settings.read()).prices,await owners(filters.accountId,filters.weekly,attributionDays(filters)),await readGatewayTimings()))
 
-  const usageInput = z.object({id:z.string()})
-  server.registerUsageSource({
-    id:'codex-console', label:'Codex Console', provider:'codex', refresh:'manual', input:usageInput,
-    async discover(scope) {
-      if (scope.kind === 'session') return []
-      const {accounts} = await directory.snapshot()
-      return accounts.filter(a => a.kind === 'chatgpt').map(a => ({
-        key:a.id, label:a.label, provider:'codex', input:{id:a.id},
-      }))
-    },
-    async fetch(input) {
-      const {id} = usageInput.parse(input)
-      await refresh(id)
-      const account = (await directory.snapshot()).accounts.find(a => a.id === id)
-      if (!account || account.error || !account.windows.length) {
-        return {status:'error',error:message('noLimits')}
-      }
-      return {
-        status:'available', planLabel:account.plan,
-        observedAt:account.updatedAt ? new Date(account.updatedAt).toISOString() : undefined,
-        windows:account.windows.map(w => ({
-          id:String(w.minutes), label:w.minutes % 60 ? w.minutes + 'm' : w.minutes / 60 + 'h',
-          summary:true, usedPct:w.used, remainingPct:100 - w.used, durationSeconds:w.minutes*60,
-          resetsAt:w.resetAt ? new Date(w.resetAt).toISOString() : null,
-        })),
-      }
-    },
-  })
+  server.registerUsageSource(usageSource(directory,settings,async id=>{
+    if (!await systemProxy()) throw new Error(message('enableProxy'))
+    await refresh(id)
+  }))
 
   const hooks = [
     registerRadar(server,settings),
@@ -313,6 +304,7 @@ export default function contribute(server: PluginServerContext) {
       }
     }),
     server.addHook('agent.turn.after', async ({agent,outcome,turnId},{paseo}) => {
+      if (agent.provider==='codex' && !agent.parentAgentId) invalidateStats()
       const binding = gateway.forAgent(agent.id)
       if (binding) void controls.finish(paseo,binding,outcome,turnId)
     }),

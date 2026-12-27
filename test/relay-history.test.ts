@@ -9,6 +9,7 @@ import {groupAccounts} from '../server/accounts/identity.ts'
 import {localDay} from '../server/stats/rollout.ts'
 import {inferByRelay} from '../server/stats/relayHistory.ts'
 import type {readResponseIndex} from '../server/stats/index.ts'
+import type {Point} from '../server/capacity/types.ts'
 
 const now=new Date(2025,3,18,21,0).getTime()
 const start=new Date(2025,3,16,1,0).getTime()
@@ -40,7 +41,7 @@ async function fixture() {
   const root=await mkdtemp(join(tmpdir(),'codex-console-relay-'))
   const source=(data:object)=>writeFile(join(root,'gateway.json'),JSON.stringify(data))
   const usage=(rows:object[],date=localDay(start))=>writeFile(join(root,'gateway-usage.json'),JSON.stringify({days:{[date]:rows}}))
-  const infer=(known=confirmed,records=actual,ids=owners)=>inferByRelay(ids,records,known,now,root)
+  const infer=(known=confirmed,records=actual,ids=owners,points:Point[]=[])=>inferByRelay(ids,records,known,now,root,points)
   await source(gateway)
   await usage([log])
   return {source,usage,infer}
@@ -89,6 +90,51 @@ test('missing, ambiguous and contradictory independent evidence never assigns a 
   assert.equal((await infer(confirmed,actual,[...owners,duplicate])).size,0)
   await usage([log,{...log,provider:'other',model:'other'}])
   assert.equal((await infer()).size,0)
+})
+
+test('historical plans survive a change, but another login on the same route cuts the interval',async()=>{
+  const {usage,infer}=await fixture()
+  const rows=new Map(actual)
+  const reading={...weekly,plan:'old'}
+  rows.set('anchored',{...record,weekly:reading})
+  assert.equal((await infer(confirmed,rows)).get(hash('extra')),owner)
+  rows.set('end',{...record,at:start+10000,weekly:{...reading,at:start+10100,used:14}})
+  rows.set('switch',{...record,model:relay.id+'/other',at:start+20000})
+  rows.set('between',{...record,at:start+15000})
+  await usage([{...log,calls:4,tokenMeteredCalls:4,inputTokens:400,cachedTokens:240,outputTokens:64}])
+  const known=new Map([...confirmed,[hash('end'),owner],[hash('switch'),'different']])
+  assert.deepEqual(await infer(known,rows),new Map([[hash('extra'),owner]]))
+  rows.set('switch',{...record,model:relay.id+'/other',at:start+1000})
+  assert.equal((await infer(known,rows)).size,0)
+})
+
+test('an official display name may change plan but must still match the login and a confirmed historical reading',async()=>{
+  const {usage,infer}=await fixture()
+  const records=new Map(actual)
+  records.set('anchored',{...record,weekly:{...weekly,plan:'prolite'}})
+  await usage([{...log,provider:'ChatGPT Prolite · '+email}])
+  assert.equal((await infer(confirmed,records)).get(hash('extra')),owner)
+  for(const provider of ['ChatGPT Pro · '+email,'ChatGPT Prolite · other@sample.invalid','Prolite · '+email]){
+    await usage([{...log,provider}])
+    assert.equal((await infer(confirmed,records)).size,0)
+  }
+})
+
+test('a plan without a reset needs an exclusive metered route and independent same-cycle readings outside the anchor hour',async()=>{
+  const {usage,infer}=await fixture()
+  const records=new Map(actual)
+  const at=start+7200000
+  records.set('extra',{...record,plan:'plus',at})
+  const p={id:owner,minutes:10080,at:at-60000,plan:'plus',used:30,resetAt}
+  const q={...p,at:at+60000,used:31}
+  const check=(points:Point[])=>infer(confirmed,records,owners,points)
+  assert.equal((await check([p,q])).get(hash('extra')),owner)
+  for(const points of [[p],[p,{...q,used:30}],[p,{...q,plan:'pro'}],[p,q,{...p,id:'other'}],
+    [p,{...q,resetAt:resetAt+6000}],[p,{...q,at:at+3600000}]]){
+    assert.equal((await check(points)).size,0)
+  }
+  await usage([log,{...log,providerId:'another'}])
+  assert.equal((await check([p,q])).size,0)
 })
 
 test('ignores prior slots, backup sign-ins, unverified names, disabled providers and mixed relays',async()=>{

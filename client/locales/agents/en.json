@@ -56,15 +56,19 @@
   "title": "Codex subagents",
   "artifacts": "Recent files",
   "recorded": {
-    "title": "Recent Codex child sessions",
-    "search": "Search by model or session ID"
+    "title": "Child sessions · Last 30 days",
+    "search": "Search by model, child or parent session ID",
+    "openParent": "Open parent session",
+    "siblings": "Show all subagents of this parent",
+    "more": "Load more child sessions"
   },
   "list": {
     "all": "All",
+    "recorded": "History",
     "attention": "Needs attention",
     "search": "Search by task, model, or agent ID",
     "noChildren": "No Codex subagents in this session.",
-    "empty": "No Codex subagents on this host.",
+    "empty": "No child sessions recorded in the last 30 days.",
     "noMatch": "No matching subagents.",
     "clear": "Clear filters",
     "open": "Open session",

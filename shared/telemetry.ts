@@ -1,9 +1,19 @@
 import { defineRpc } from '@getpaseo/plugin'
 import { z } from 'zod'
+import { usageRange } from './usageRange.ts'
 
 const label = z.string().min(1).max(256)
 const count = z.number().int().nonnegative()
 const breakdown = z.object({ input: count, cached: count, output: count, reasoning: count })
+const categories = z.object({
+  messages: count, tools: count, paseo: count, skills: count, system: count,
+  rules: count, mcp: count, agents: count, other: count,
+})
+const rate = z.number().nonnegative().optional()
+const summary = breakdown.extend({
+  requests: count, samples: count, speed: rate, peak: rate, firstToken: rate,
+  visibleOnly: z.boolean().optional(),
+})
 const sample = breakdown.extend({
   at: count, model: label, provider: label.optional(),
   ttft: count.optional(), generationMs: count.optional(), speed: z.number().nonnegative().optional(),
@@ -19,6 +29,7 @@ const health = z.object({
 export const telemetryRpc = defineRpc({
   name: 'console.telemetry',
   input: z.object({
+    range: usageRange.optional(),
     threadId: label.optional(), days: count.max(365).optional(), provider: label.optional(),
     weekly:z.boolean().optional(),scope:z.enum(['main','subagent']).optional(),
     model: label.optional(), accountId: label.optional(), offset: count.optional(),
@@ -26,6 +37,7 @@ export const telemetryRpc = defineRpc({
   output: z.object({
     models: z.array(health), recent: z.array(sample), audit: z.array(sample),
     compactions: count, context: breakdown.extend({ at: count }).optional(),
+    lastCompactionCall: count.optional(), categories: categories.optional(), summary: summary.optional(),
   }),
 })
 

@@ -74,6 +74,17 @@ test('only unique workspace-qualified identities with two bracketing independent
   assert.equal(inferByWindow(occupied,actual,now,identities).size,0)
 })
 
+test('plan changes preserve account history only when both historical readings agree',()=>{
+  const upgraded = [{id:owner,credentials:[{...identities[0].credentials[0],plan:'pro'}]}]
+  const infer=(points:Point[])=>inferByWindow({points,requests:[]},actual,now,upgraded)
+  assert.equal(infer(anchors).get(request.requestId),owner)
+  const conflict={...anchors[0],plan:'pro'}
+  assert.equal(infer([...anchors,conflict]).size,0)
+  assert.equal(infer([conflict,...anchors]).size,0)
+  assert.equal(infer([anchors[0],{...anchors[1],plan:'pro'}]).size,0)
+  assert.equal(infer([...anchors,{...anchors[1],id:'another'}]).size,0)
+})
+
 test('passive quota snapshots do not cross accounts or overwrite independently observed data',()=>{
   const local:Evidence={points:anchors,requests:[request]}
   assert.deepEqual(responseObservations(local,actual,now),[point(at+100,6)])

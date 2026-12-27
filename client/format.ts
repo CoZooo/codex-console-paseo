@@ -1,6 +1,7 @@
 import { useTranslation } from '@getpaseo/plugin/client'
 import { messages } from './messages.ts'
 import type { Account } from '../shared/types.ts'
+import { planLabel } from '../shared/quota.ts'
 import { remaining } from './pace.ts'
 export { remaining } from './pace.ts'
 
@@ -28,7 +29,7 @@ export function useFormat() {
   const sources = {all:t('all'),codex:'Codex','codex-plus':'Codex++',magpie:'Magpie'}
   const statuses = {ready:t('ready'),limited:t('limited'),expired:t('expired'),disabled:t('disabled'),unavailable:t('unavailable')}
   const modelName = (name:string) => name === 'unknown' ? t('unknown') : name
-  const planName = (plan?:string) => plan==='self_serve_business_prolite'?t('businessPremium'):plan
+  const planName = (plan?:string) => planLabel(plan,key=>t(key))
   const stamp = (time:number) => new Date(time).toLocaleString(locale,{
     month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false,
   })

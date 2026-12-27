@@ -1,10 +1,12 @@
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState, useContext, useLayoutEffect } from "react";
+import { useState, useContext, useLayoutEffect, useRef } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { PricingContext, PricingCoverage, PriceLink } from './priceLink.tsx'
 import { auditRpc } from "../shared/contracts.ts";
+import type { UsageRange } from "../shared/usageRange.ts";
+import { RangePicker } from "./usageRange.tsx";
 import { effectivePrice, priceFor, pricingKey, standardPrice } from "../shared/pricing.ts";
 import type { Sample } from "../shared/telemetry.ts";
 import { useTelemetry } from "./useTelemetry.ts";
@@ -20,6 +22,7 @@ import { Bar, Button, Notice, ui, Pending, useDelayedBusy, useTheme } from "./ui
 type Day = UsageStats["daily"][number] & { at?: number; end?: number };
 type Billing = Pick<Day, "cost" | "requests" | "legacyTokens" | "unpricedTokens">;
 type Filters = {
+  range?: UsageRange;
   days: number; provider?: string; model?: string; accountId?: string; weekly?: boolean;
   scope?: "main" | "subagent";
 };
@@ -94,7 +97,7 @@ function Daily({ days, wide, calendarOnly = false }: { days: Day[]; wide: boolea
     : metric === "ttft" ? t("chart.ms", { value: integer(Math.round(n)) })
     : metric === "speed" ? t("chart.tps", { value: n.toLocaleString(locale, { maximumFractionDigits: 1 }) }) : amount(n);
   const peak = Math.max(...days.map(value));
-  const annual = days.length > 31;
+  const annual = days.length > 31 && days[0].at === undefined;
   const calendar = days.length > 7 && days[0].at === undefined;
   const weekdays = Array.from({ length: 7 }, (_, i) => new Date(Date.UTC(2024, 0, 1 + i))
     .toLocaleDateString(locale, { weekday: "narrow", timeZone: "UTC" }));
@@ -265,11 +268,11 @@ function Activity({ host, filters, wide }: { host: string; filters: Filters; wid
   </View>;
 }
 
-function Totals({ data, wide }: { data: UsageStats; wide: boolean }) {
+function Totals({ data, wide, custom }: { data: UsageStats; wide: boolean; custom?: boolean }) {
   const { c, small, title, base } = useTheme();
   const { t, integer, dayLabel, stamp, percent, amount, requests, estimate } = useInsights();
   const { input, output, cached, reasoning, daily } = data;
-  const hourly = data.hourly?.map(d => ({ ...d, day: String(d.at) }));
+  const hourly = data.hourly?.map(d => ({ ...d, day: String(d.at), end:custom&&d.end ? d.end-1 : d.end }));
   const start = hourly?.[0]?.at;
   const end = hourly?.at(-1)?.end;
   const total = input + output;
@@ -484,15 +487,17 @@ function Audit({ host, threadId, filters, prices }: { host: string; threadId: st
   );
 }
 
-function Session({ record, focus, host, filters, prices }: {
+function Session({ record, focus, host, filters, prices, jump }: {
+  jump?:{thread?:string}
   record: SessionStat; focus?: string; host: string; filters: Filters; prices?: Record<string, Price>;
 }) {
   const active = record.threadId === focus;
   const [open, setOpen] = useState(active);
+  useLayoutEffect(()=>{if(active&&jump?.thread===focus)setOpen(true)},[active,focus,jump])
   const { c, small, base } = useTheme();
   const { t, locale, integer, stamp, tokens, amount, requests, estimate, modelName } = useInsights();
   const { files, tokensPerSecond, parentId, contextUsed, contextSize } = record;
-  const label = t(active ? "session.current" : parentId ? "session.child" : "session.normal");
+  const label = t(parentId ? "session.child" : active ? "session.current" : "session.normal");
   return (
     <View style={{ borderTopWidth: 1, borderColor: c.border }}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}
@@ -719,9 +724,18 @@ function AccountStrip({dashboard,selected,pending,choose,width}:{
   </ScrollView>
 }
 
-export function Stats({ host, thread, width,jump }: { host: string; thread?: string; width: number; jump?:{account?:string} }) {
-  const { t, integer, modelName } = useInsights()
-  const [preferredRange,setRange]=useState<number|'weekly'>('weekly')
+export function Stats({ host, thread: initialThread, width,jump }: {
+  host: string; thread?: string; width: number; jump?:{account?:string;thread?:string}
+}) {
+  const { t, integer, modelName, locale } = useInsights()
+  const thread=jump ? jump.thread : initialThread
+  const scroll=useRef<import('react-native').ScrollView>(null)
+  const [preferredRange,setPreferredRange]=useState<number|'weekly'|UsageRange>(thread?30:'weekly')
+  const [editingRange,editRange]=useState(false)
+  const setRange=(value:number|'weekly'|UsageRange)=>{
+    setPreferredRange(value)
+    editRange(false)
+  }
   const [scope,setScope]=useState<'all'|'main'|'subagent'>('all')
   const [accountId,setAccountId]=useState<string|undefined>(jump?.account)
   const [provider,setProvider]=useState<string>()
@@ -729,30 +743,37 @@ export function Stats({ host, thread, width,jump }: { host: string; thread?: str
   const [menu,setMenu]=useState<'provider'|'model'>()
   const [sort,setSort]=useState<'recent'|'tokens'|'cost'>('recent')
   useLayoutEffect(()=>{
-    if(jump?.account){
-      setAccountId(jump.account)
-      setRange('weekly')
+    if(jump?.account||thread){
+      setAccountId(jump?.account)
+      setRange(thread?30:'weekly')
       setModel(undefined)
       setProvider(undefined)
       setScope('all')
+      if(thread){
+        setMenu(undefined)
+        setSort('recent')
+        scroll.current?.scrollTo({y:0,animated:false})
+      }
     }
-  },[jump])
+  },[jump,thread])
   const choose=setAccountId
   const range=accountId==='unknown'&&preferredRange==='weekly'?7:preferredRange
   const filters: Filters = {
-    days:range==='weekly'?7:range, weekly:range==='weekly',provider,model,accountId,
+    days:typeof range==='number'?range:range==='weekly'?7:365,
+    range:typeof range==='object'?range:undefined,weekly:range==='weekly',provider,model,accountId,
     scope:scope==='all'?undefined:scope,
   }
   const {data:dashboard,refetch:refreshAccounts}=useDashboard(host,undefined,60000,true)
   const accounts=dashboard?.accounts??[]
   const request=useStats(host,thread,true,{...filters,sort})
-  const frame=useLastResult(host,request.data,{filters,sort,range,scope,thread})
+  const frame=useLastResult(JSON.stringify([host,thread]),request.data,{filters,sort,range,scope,thread})
   const {data,retained}=frame
   const displayed=frame.params.filters
   const {c,base}=useTheme()
   const providers=data?.providers??[]
   const models=data?.availableModels??data?.models.map(m=>m.model)??[]
   const sessions=data?.sessions??[]
+  const bill=sessions.find(s=>s.threadId===frame.params.thread)
   const current=accounts.find(a=>a.id===displayed.accountId)
   const label=current?accountName(current,accounts):t(displayed.accountId==='unknown'?'scope.unknown':'scope.unavailable')
   const pickProvider=menu==='provider'
@@ -767,15 +788,19 @@ export function Stats({ host, thread, width,jump }: { host: string; thread?: str
   }
   const busy=retained&&request.isFetching
   const refreshing=useDelayedBusy(request.isFetching)
-  const ranges:[number|'weekly',string][]=[
+  const rangeLabel=(time:number)=>new Date(time).toLocaleString(locale,{year:'numeric',month:'short',day:'numeric',
+    hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+  const ranges:[number|'weekly'|'custom',string][]=[
     [1,t('scope.today')],[0,t('scope.hours')],[7,t('scope.days',{value:integer(7)})],
-    [30,t('scope.days',{value:integer(30)})],[365,t('scope.year')],
+    [30,t('scope.days',{value:integer(30)})],[365,t('scope.year')],['custom',t('scope.custom')],
   ]
   if(displayed.accountId!=='unknown')ranges.unshift(['weekly',t('scope.weekly')])
   return <View style={{...ui.grow,gap:8}}>
     <AccountStrip dashboard={dashboard} selected={displayed.accountId} width={width} choose={choose}
       pending={busy&&displayed.accountId!==accountId?accountId??'all':undefined}/>
-    <ScrollView style={ui.grow} keyboardShouldPersistTaps="handled" contentContainerStyle={{paddingBottom:28}}>
+    <ScrollView ref={scroll} style={ui.grow} keyboardShouldPersistTaps="handled" contentContainerStyle={{paddingBottom:28}}>
+      {bill?<Session key={bill.threadId} record={bill} focus={bill.threadId} host={host}
+        filters={displayed} prices={data?.prices} jump={jump}/>:null}
       <View style={{gap:14,paddingBottom:12}}>
         <View style={{...ui.wrap,justifyContent:'space-between'}}>
           <Text numberOfLines={1} ellipsizeMode="middle"
@@ -789,8 +814,14 @@ export function Stats({ host, thread, width,jump }: { host: string; thread?: str
           </View>
         </View>
         <View style={{gap:9}}>
-          <Segments<number|'weekly'> choices={ranges} pending={busy&&frame.params.range!==range?range:undefined}
-            selected={frame.params.range} select={setRange}/>
+          <Segments<number|'weekly'|'custom'> choices={ranges}
+            pending={busy&&frame.params.range!==range?(typeof range==='object'?'custom':range):undefined}
+            selected={editingRange||typeof frame.params.range==='object'?'custom':frame.params.range}
+            select={id=>{setMenu(undefined);if(id==='custom')editRange(!editingRange);else setRange(id)}}/>
+          {editingRange?<RangePicker value={filters.range} cancel={()=>editRange(false)} apply={setRange}/>
+            :displayed.range?<Button icon="CalendarDays" label={t('chart.span',{
+              start:rangeLabel(displayed.range.from),end:rangeLabel(displayed.range.to-1),
+            })} onPress={()=>editRange(true)}/>:null}
           <View style={ui.wrap}>
             <Segments choices={[['all',t('scope.all')],['main',t('scope.main')],['subagent',t('scope.children')]]}
               selected={frame.params.scope} pending={busy&&frame.params.scope!==scope?scope:undefined} select={setScope}/>
@@ -812,9 +843,9 @@ export function Stats({ host, thread, width,jump }: { host: string; thread?: str
         {request.isError?<Notice warning>{t('scope.failed')}</Notice>:null}
         {data?.weekly && displayed.weekly?<Weekly key={displayed.accountId ?? "all"} host={host} data={dashboard} totals={data.weekly}
           select={choose} showUnknown={()=>choose('unknown')} calendar={()=>setRange(7)}/>:null}
-        {data&&sessions.length?<Totals data={data} wide={width>=700}/>:null}
-        <Activity host={host} filters={displayed} wide={width>=700}/>
-        {data&&!sessions.length&&(!data.weekly||data.weekly.windows.length>0)?<Notice>{displayed.accountId||displayed.model||displayed.provider||displayed.scope
+        {data&&sessions.length?<Totals data={data} wide={width>=700} custom={!!displayed.range}/>:null}
+        {!displayed.range?<Activity host={host} filters={displayed} wide={width>=700}/>:null}
+        {data&&!sessions.length&&(!data.weekly||data.weekly.windows.length>0)?<Notice>{displayed.range||displayed.accountId||displayed.model||displayed.provider||displayed.scope
           ?t('scope.filteredEmpty'):t((displayed.days??0)<365?'scope.empty':'scope.emptyYear')}</Notice>:null}
         {data&&sessions.length?<>
           <Breakdown data={data} select={(kind,id)=>{if(kind==='model')setModel(id);else setProvider(id)}}/>
@@ -832,7 +863,7 @@ export function Stats({ host, thread, width,jump }: { host: string; thread?: str
           </View>
         </>:null}
       </View>
-      {sessions.map(item=><Session key={item.threadId} record={item} focus={frame.params.thread} host={host}
+      {sessions.filter(item=>item!==bill).map(item=><Session key={item.threadId} record={item} focus={frame.params.thread} host={host}
         filters={displayed} prices={data?.prices}/>)}
     </ScrollView>
   </View>

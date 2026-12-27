@@ -29,15 +29,16 @@ function independent(points: Point[], now: number) {
     let id:string | undefined
     let before:Point | undefined
     let after:Point | undefined
-    const observed = new Map<number,number>()
+    const observed = new Map<number,Point>()
     for (const slot of [key-1,key,key+1]) {
       for (const p of cycles.get(slot) ?? []) {
         if (Math.abs(p.resetAt - target.resetAt) > skew) continue
         // 同一周期若有多个账号，即使用量或套餐看起来更接近其中一个，也不作归属。
         if (id && p.id !== id) return
         id = p.id
-        if (observed.has(p.at) && observed.get(p.at) !== p.used) return
-        observed.set(p.at,p.used)
+        const prior = observed.get(p.at)
+        if (prior && (prior.used !== p.used || prior.plan?.trim().toLowerCase() !== p.plan?.trim().toLowerCase())) return
+        observed.set(p.at,p)
         if (p.at <= target.at && (!before || before.at < p.at)) before = p
         if (p.at >= target.at && (!after || after.at > p.at)) after = p
       }
@@ -48,16 +49,14 @@ function independent(points: Point[], now: number) {
 
 export function inferByWindow(evidence:Evidence,actual:Index,now:number,identities:Identity[]) {
   const anchors = independent(evidence.points,now)
-  const reliable = new Map<string,Set<string>>()
+  const reliable = new Set<string>()
   for (const {id,credentials} of identities) {
-    const plans = new Set<string>()
     const owners = new Set<string>()
     for (const c of credentials) {
       if (c.kind !== 'chatgpt' || c.disabled || !c.userId || !c.workspaceId) continue
       owners.add(JSON.stringify([c.userId,c.workspaceId]))
-      if (c.plan) plans.add(c.plan.toLowerCase())
     }
-    if (owners.size === 1 && plans.size <= 1) reliable.set(id,plans)
+    if (owners.size === 1) reliable.add(id)
   }
   const assigned = new Set(evidence.requests.map(r=>r.requestId))
   const mapping = new Map<string,string>()
@@ -69,8 +68,8 @@ export function inferByWindow(evidence:Evidence,actual:Index,now:number,identiti
     const match = anchors(w)
     if (!match) continue
     const {id,before,after} = match
-    const plans = reliable.get(id)
-    if (!plans || (plans.size && !plans.has(w.plan)) || !before || !after) continue
+    // 套餐会升降，归属取决于当时的两次观测，不能拿今天的套餐否决历史用量。
+    if (!reliable.has(id) || !before || !after) continue
     if (before.plan?.trim().toLowerCase() !== w.plan || after.plan?.trim().toLowerCase() !== w.plan) continue
     if (after.at-before.at>hour || before.at > record.at || before.used>=after.used ||
         Math.abs(after.resetAt-before.resetAt)>skew) continue

@@ -4,6 +4,7 @@ import { displayRpc, editRpc, policyRpc } from "../shared/contracts.ts";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dashboardRpc, enableRpc, excludeRpc, refreshRpc, rotationRpc, selectRpc, statsRpc } from "../shared/contracts.ts";
 import type { Dashboard } from "../shared/types.ts";
+import type { UsageRange } from "../shared/usageRange.ts";
 import { quotaWindows } from "../shared/quota.ts";
 import { createContext, useContext, useLayoutEffect, useRef } from "react";
 
@@ -95,6 +96,13 @@ export function useActions(host: string, agentId?: string) {
       }
     },
     onSuccess: async (data, action) => {
+      if (action.type==="display") {
+        await cache.cancelQueries({ queryKey:key, predicate:q=>q.state.data!==undefined })
+        cache.setQueriesData<Dashboard>({queryKey:key},previous=>previous && {
+          ...previous,displayId:data.displayId,shownId:data.shownId,
+        })
+        return
+      }
       const queryKey = [...key, agentId];
       await cache.cancelQueries({ queryKey, exact: true });
       cache.setQueryData(queryKey, data);
@@ -102,9 +110,7 @@ export function useActions(host: string, agentId?: string) {
         void cache.invalidateQueries({queryKey:["codex-console",host,"roster"]});
         return;
       }
-      if(action.type!=="display"){
-        void cache.invalidateQueries({ queryKey: key, predicate: (query) => query.queryKey[3] !== agentId || query.queryKey[4] === "weekly" });
-      }
+      void cache.invalidateQueries({ queryKey: key, predicate: (query) => query.queryKey[3] !== agentId || query.queryKey[4] === "weekly" });
     },
   });
   return {
@@ -117,6 +123,7 @@ export function useActions(host: string, agentId?: string) {
 }
 
 export function useStats(host: string, threadId?: string, enabled = true, filters?: {
+  range?: UsageRange
   days?: number; model?: string; provider?: string; accountId?:string; weekly?:boolean
   scope?:'main'|'subagent'; sort?:'recent'|'tokens'|'cost'
 }) {

@@ -1,4 +1,11 @@
 import type { QuotaWindow } from './types.ts'
+import en from './locales/en.json' with {type:'json'}
+
+export function planLabel(plan:string|undefined, translate:(key:'businessPremium'|`plans.${keyof typeof en.plans}`)=>string) {
+  const key=plan?.trim().toLowerCase().replace(/[\s_()$-]+/g,'').replace(/^chatgpt/,'')
+  if (key==='selfservebusinessprolite' || key==='selfservebusinesspremium') return translate('businessPremium')
+  return key && Object.hasOwn(en.plans,key) ? translate(`plans.${key as keyof typeof en.plans}`) : plan
+}
 
 // 只排除已知不适用的共享额度，其他席位以当前账号实际返回的窗口为准。
 const withoutFiveHours = new Set([

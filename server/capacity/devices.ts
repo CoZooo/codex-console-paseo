@@ -12,6 +12,7 @@ import { dataRoot } from '../preferences.ts'
 import type { Directory } from '../routing.ts'
 import type { History } from './index.ts'
 import type { Evidence, Usage } from './types.ts'
+import { planKey } from './plans.ts'
 
 const week = 7*86400000
 const tolerance = 5000
@@ -21,10 +22,10 @@ const marker = 'CCW1'
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
 const unsigned = z.number().int().nonnegative()
 const tokens = unsigned.max(50_000_000)
-const planKey = z.string().regex(/^[a-z0-9_-]{1,48}$/)
+const planName = z.string().regex(/^[a-z0-9_-]{1,48}$/)
 const modelKey = z.string().regex(/^(?:unknown|(?:gpt-|codex-|o\d)[a-z0-9.-]{1,90})$/)
 const schema = z.strictObject({
-  id:digest, resetAt:unsigned, plan:planKey,
+  id:digest, resetAt:unsigned, plan:planName,
   models:z.array(modelKey).nonempty().max(128),
   rows:z.array(z.tuple([digest,unsigned,unsigned,tokens,tokens,tokens])).nonempty().max(chunkSize),
 })
@@ -58,12 +59,21 @@ function scopeOf(local:Evidence,id:string,now:number):Scope|undefined {
   const latest=current[0]
   if (!latest) return
   const resetAt=latest.resetAt
-  const plan=latest.plan?.trim().toLowerCase()
-  if (!plan || !planKey.safeParse(plan).success) return
+  const plan=planKey(latest.plan)
+  if (!plan || !planName.safeParse(plan).success) return
   let start=resetAt-week
-  for (const p of current) {
-    if (Math.abs(resetAt-p.resetAt)>tolerance) continue
-    if (p.plan && p.plan.trim().toLowerCase()!==plan) {start=Math.max(start,p.at+1); break}
+  // 无法确定切换瞬间，必须从新套餐第一次被核实的读数开始传递。
+  let change=-Infinity
+  for (const item of [local.points,local.requests]) {
+    for (const r of item) {
+      if (r.id===id && r.at>=start && r.at<=now && r.plan && planKey(r.plan)!==plan) change=Math.max(change,r.at)
+    }
+  }
+  if (change>=start) {
+    if (change>=latest.at) return
+    const first=current.findLast(p=>p.at>change && Math.abs(resetAt-p.resetAt)<=tolerance && planKey(p.plan)===plan)
+    if (!first) return
+    start=first.at
   }
   return {id,resetAt,plan,start}
 }
@@ -82,7 +92,7 @@ function importedRows(local:Evidence,now:number,root:string) {
       for(const row of select.iterate(id,plan,resetAt-tolerance,resetAt+tolerance,start,now)){
         if(typeof row.requestId!=='string'||seen.has(row.requestId))continue
         seen.add(row.requestId)
-        rows.push({...row,id,imported:true} as Usage)
+        rows.push({...row,id,plan,imported:true} as Usage)
       }
     }
   })
@@ -123,7 +133,7 @@ function decode(packet:string,scope:Scope,now:number):Usage[]|DeviceStatus {
     if(compressed.toString('base64url')!==body||check(compressed)!==checksum)return 'invalid'
     const data=schema.parse(JSON.parse(gunzipSync(compressed,{maxOutputLength:400_000}).toString('utf8')))
     if(data.id!==scope.id)return 'identity'
-    if(data.plan!==scope.plan)return 'plan'
+    if(planKey(data.plan)!==scope.plan)return 'plan'
     if(data.resetAt<=now || Math.abs(data.resetAt-scope.resetAt)>tolerance)return 'cycle'
     const rows:Usage[]=[]
     const ids=new Set<string>()
@@ -174,7 +184,8 @@ export function registerDevices(server:PluginServerContext,directory:Directory,h
       const scope=scopeOf(local,id,now)
       if(!scope)return {...result,status:'cycle' as const}
       result.resetAt=scope.resetAt
-      const own=local.requests.filter(r=>r.id===id&&!r.imported&&digest.safeParse(r.requestId).success&&r.at>=scope.start&&r.at<=now)
+      const own=local.requests.filter(r=>r.id===id&&!r.imported&&digest.safeParse(r.requestId).success&&
+        r.at>=scope.start&&r.at<=now&&(r.startedAt??r.at)>=scope.start&&(!r.plan||planKey(r.plan)===scope.plan))
         .sort((a,b)=>a.at-b.at || a.requestId.localeCompare(b.requestId))
       result.local=own.length
       result.pages=Math.ceil(own.length/chunkSize)

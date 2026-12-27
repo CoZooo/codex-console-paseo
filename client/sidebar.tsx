@@ -77,7 +77,7 @@ function Gauge({ meter, compact = false }: { meter: Meter; compact?: boolean }) 
   </View>;
 }
 
-function QuotaRow({ account, data, actions, now, openUsage }: {
+export function QuotaRow({ account, data, actions, now, openUsage }: {
   account: Account; data: Dashboard; actions: ReturnType<typeof useActions>; now: number; openUsage: () => void;
 }) {
   const { c } = useTheme();
@@ -258,13 +258,18 @@ export function Sidebar({ host, currentScreen, openPopover, openScreen, theme, l
     <ConsoleTheme.Provider value={theme}>
       <Pressable accessibilityRole="button" accessibilityLabel={mobile && periods.length ? t("sidebar.open") + " · " + summary : summary}
         onPress={show} onLayout={event => setWidth(Math.round(event.nativeEvent.layout.width))}
-        style={state => ({
+        style={{
           ...ui.row, width: "100%", minHeight: mobile ? 44 : 28, gap: 10, paddingVertical: 4, paddingHorizontal: 8, borderRadius: 8,
-          backgroundColor: currentScreen?.screenId === "console" || state.pressed || (state as { hovered?: boolean }).hovered ? c.surface2 : undefined,
-        })}>
-        <ProviderIcon provider="codex" color={c.foregroundMuted} size={14} />
-        {!periods.length ? <Text style={{ ...ui.grow, color:c.foregroundMuted, fontSize:12 }}>{t("sidebar.open")}</Text> : null}
-        {periods.map(meter => <Gauge key={meter.minutes} meter={meter} compact />)}
+          backgroundColor: currentScreen?.screenId === "console" ? c.surface2 : "transparent",
+        }}>
+        {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => <>
+          {hovered || pressed ? <View pointerEvents="none" style={{
+            position: "absolute", inset: 0, borderRadius: 8, backgroundColor: c.foreground, opacity: 0.05,
+          }} /> : null}
+          <ProviderIcon provider="codex" color={c.foregroundMuted} size={14} />
+          {!periods.length ? <Text style={{ ...ui.grow, color:c.foregroundMuted, fontSize:12 }}>{t("sidebar.open")}</Text> : null}
+          {periods.map(meter => <Gauge key={meter.minutes} meter={meter} compact />)}
+        </>}
       </Pressable>
     </ConsoleTheme.Provider>
   );

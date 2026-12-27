@@ -11,6 +11,7 @@ coverage/
 *.sqlite*
 *.jsonl
 dist/
+/artifacts/
 PUBLISHING*.md
 RELEASING*.md
 *.bundle

@@ -81,7 +81,7 @@ export function AppearancePanel({host,independent}:{host:string;independent:bool
         })}
       </View>
       <Text style={heading}>{t('visibility')}</Text>
-      {(['showRadar','showSidebar','showAccount','showContext','showWhenNative','showSpeed','showAgents'] as const)
+      {(['showRadar','showSidebar','showAccount','showContext','showWhenNative','showSpeed','showAgents','showPresetCapture'] as const)
         .filter(k=>k!=='showWhenNative'||a.showContext)
         .map(k=>toggle(t(k),a[k],()=>update.mutate({appearance:{...a,[k]:!a[k]}})))}
     </View>

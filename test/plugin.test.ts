@@ -50,11 +50,14 @@ test('gateway sessions retain their launch settings and usage when independent r
         const before = structuredClone(request)
         assert.equal(await registry.get('agent.open.before')!({request},{}),undefined)
         assert.deepEqual(request,before)
-        const agent = {provider:'codex',runtimeInfo:{sessionId:'existing-thread'},metadata:{}}
+        const agent = {provider:'codex',runtimeInfo:{sessionId:'existing-thread'},metadata:{},
+          lastUsage:{contextWindowUsedTokens:1200,contextWindowMaxTokens:2400}}
         const context = {paseo:{agents:{ref:()=>({refresh:async()=>({agent})})}}}
         const data = dashboardRpc.output.parse(await registry.get(dashboardRpc.name)!({agentId:provider},context))
         assert.equal(data.managed,false)
         assert.equal(data.threadId,'existing-thread')
+        assert.equal(data.nativeUsed,1200)
+        assert.equal(data.nativeSize,2400)
         assert.equal(data.rotation,enabled)
         assert.equal(data.enabled,enabled)
       }

@@ -17,8 +17,16 @@ You can view local usage without a proxy. Live quota checks and choosing a subsc
 Select **View usage** on an account to open **Usage → Current quota week**. Switch between tokens and USD to see the estimated total and remaining capacity until that account’s next reset. Select a point on the trend to see the estimate at that time.
 
 - **Other devices:** Using the same subscription on multiple devices can affect the estimate. In **Sampling and device usage**, you can import usage from another device for this week’s estimate. The local usage report stays separate.
+- **Custom dates:** Choose **Custom** in **Usage** to select a start and end time within the last 365 days, down to the minute in your device’s time zone.
+- **Plan changes:** Usage stays together by account. Weekly capacity and cost estimates use samples from the same plan.
 - **Session costs:** Filter by model or provider and compare main sessions with subagents. Set rates per million tokens in **Model pricing**. USD amounts are estimates, not charges or a subscription balance.
 - **In a session:** Use `/codex-usage` to review usage and `/codex-tasks` to see tasks and pending questions.
+
+## Inspect a session
+
+Select the speed indicator in the composer to see generation speed and cache hits for the last 20 calls. Select context usage for an estimated breakdown, remaining space and compactions. On a phone, use the composer’s overflow menu. To save model presets from a session, enable the shortcut under **Settings → Shortcuts and indicators**.
+
+Open **Subagents** to find child sessions from the past 30 days by model or parent session and review individual bills.
 
 ## Track resets
 
