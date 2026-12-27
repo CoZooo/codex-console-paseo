@@ -28,6 +28,14 @@ Select the speed indicator in the composer to see generation speed and cache hit
 
 Open **Subagents** to find child sessions from the past 30 days by model or parent session and review individual bills.
 
+## Compare model fingerprints
+
+In **Model fingerprint**, select models from Codex++, Magpie or a Codex subscription. Each target receives the same three prompts and uses its own quota. Selecting a subscription sends the test to the official service. Choose **Manual** to paste replies without making model requests.
+
+One or two usable replies give a ranking. With all three, you can also see confidence within the library. The top match is not proof of model identity. Retry individual failures or all unfinished samples in the same batch, including from history.
+
+The host keeps the last 20 batches, including prompts, numeric samples and rankings. You can clear them in **History**. Choose **Check for updates** to get the latest reference library from [Dubias](https://github.com/Ikaleio/dubias). The update sends no account details or replies to GitHub.
+
 ## Track resets
 
 Open **Reset tracker** to check announcements, select a day on the calendar or review Codex service incidents. The 24-hour and 48-hour forecasts are estimates. An earlier announced reset moves the pace marker on affected quota bars. Refresh quota to check whether a reset has reached your account.

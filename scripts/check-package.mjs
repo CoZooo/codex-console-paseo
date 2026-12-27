@@ -14,7 +14,7 @@ const packed = new Set(pack.files.map(file => file.path))
 const read = file => readFileSync(file, 'utf8')
 const manifest = JSON.parse(read('paseo-plugin.json'))
 if (manifest.id !== 'codex-console' || manifest.name !== 'Codex Console') throw Error('Unexpected Paseo plugin identity')
-const expected = new Set(['package.json', 'paseo-plugin.json', 'README.md', 'LICENSE', 'index.server.ts', 'index.client.tsx'])
+const expected = new Set(['package.json', 'paseo-plugin.json', 'README.md', 'LICENSE', 'NOTICE.md', 'index.server.ts', 'index.client.tsx'])
 for (const [locale, listing] of Object.entries({ en: manifest, ...manifest.translations })) {
   expected.add(locale === 'en' ? 'OVERVIEW.md' : 'OVERVIEW.' + locale + '.md')
   if (!listing.media?.length) throw Error('Missing listing media: ' + locale)

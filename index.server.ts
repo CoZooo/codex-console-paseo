@@ -18,6 +18,7 @@ import { Gateway } from './server/gateway.ts'
 import { Preferences } from './server/preferences.ts'
 import { ResetTracker } from './server/resets/index.ts'
 import { registerRadar } from './server/radar/index.ts'
+import { registerFingerprint } from './server/fingerprint/index.ts'
 import { launch } from './server/launch.ts'
 import { proxyHost, systemProxy } from './server/proxy.ts'
 import { attributionDays, readStats, readAudit, windowFor, invalidateStats } from './server/stats/index.ts'
@@ -252,6 +253,7 @@ export default function contribute(server: PluginServerContext) {
   }))
 
   const hooks = [
+    registerFingerprint(server,directory),
     registerRadar(server,settings),
     registerDevices(server,directory,history),
     registerArtifacts(server),

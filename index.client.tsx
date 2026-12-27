@@ -20,11 +20,13 @@ import { PricingPanel } from "./client/pricing.tsx";
 import { PricingContext } from "./client/priceLink.tsx";
 import { Resets } from "./client/resets.tsx";
 import { ModelRadar } from "./client/radar.tsx";
+import { Fingerprint } from "./client/fingerprint/index.tsx";
 
 const tabs = [
   ["accounts", "Users", "accounts"],
   ["stats", "ChartColumn", "stats"],
   ["resets", "CalendarClock", "resets"],
+  ["fingerprint", "Fingerprint", "fingerprint"],
   ["radar", "Radar", "radar"],
   ["agents", "Bot", "agents"],
   ["sessions", "PanelsTopLeft", "sessions"],
@@ -47,7 +49,7 @@ function Navigation({tab,select,compact,radar}:{tab:Tab;select:(tab:Tab)=>void;c
     {[items.slice(0,split),items.slice(split)].map(group=><View key={group[0][0]} style={{...ui.row,alignItems:"stretch",gap:5}}>
       {group.map(([id,,label])=>{
         const selected=id===tab
-        const name=id==="radar"?"compactRadar":id==="resets"?"compactResets":label
+        const name=id==="fingerprint"?"compactFingerprint":id==="radar"?"compactRadar":id==="resets"?"compactResets":label
         return <Pressable key={id} accessibilityRole="button" accessibilityLabel={t(label)}
           accessibilityState={{selected}} onPress={()=>select(id)}
           style={({pressed})=>({...ui.grow,alignItems:"center",justifyContent:"center",minHeight:40,
@@ -92,7 +94,7 @@ function Pages(props:ScreenProps) {
             <View pointerEvents={pricing===null?'auto':'none'} accessibilityElementsHidden={pricing!==null}
               importantForAccessibility={pricing===null?'auto':'no-hide-descendants'}
               style={{...ui.grow,gap:12,opacity:pricing===null?1:0}}>
-              <Navigation tab={tab} select={setTab} compact={compact||width<820} radar={radar}/>
+              <Navigation tab={tab} select={setTab} compact={compact||width<(radar?1020:930)} radar={radar}/>
               <View style={ui.grow}>
                 <Page visible={tab==='accounts'&&pricing===null}>
                   <Accounts host={host.id} width={width} compact={compact} showUsage={showUsage}/>
@@ -102,6 +104,9 @@ function Pages(props:ScreenProps) {
                 </Page>
                 <Page visible={tab==='resets'&&pricing===null}>
                   <Resets host={host.id} width={width} showUsage={showUsage}/>
+                </Page>
+                <Page visible={tab==='fingerprint'&&pricing===null}>
+                  <Fingerprint host={host.id} width={width}/>
                 </Page>
                 {radar?<Page visible={tab==='radar'&&pricing===null}>
                   <ModelRadar host={host.id} width={width}/>
@@ -146,6 +151,10 @@ export default function contribute(client: PluginClientContext) {
       onSelect: ({ openScreen }) => openScreen({ screenId: id }),
     }),
     client.addSidebarFooterItem({ id, title, Component: Sidebar }),
+    client.addCommandCenterItem({
+      id:"fingerprint",title:messages.message("fingerprint"),icon:"Fingerprint",context:"global",
+      onSelect:({openScreen})=>openScreen({screenId:id,params:{tab:"fingerprint"}}),
+    }),
     client.addCommandCenterItem({
       id:"resets", title:messages.message("resets"), icon:"CalendarClock", context:"global",
       onSelect:({openScreen})=>openScreen({screenId:id,params:{tab:"resets"}}),

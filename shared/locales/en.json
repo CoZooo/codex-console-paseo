@@ -10,6 +10,8 @@
   "stats": "Usage",
   "resets": "Reset tracker",
   "radar": "Model radar",
+  "fingerprint": "Model fingerprint",
+  "compactFingerprint": "Fingerprint",
   "compactRadar": "Radar",
   "compactResets": "Resets",
   "openConsole": "Open Codex Console",

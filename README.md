@@ -26,6 +26,12 @@ On a phone, connect to the host running the plugin and tap **Codex Console** at 
 
 ![Subscription limits and reset times in Accounts](assets/market/accounts.png)
 
+## Compare model fingerprints
+
+Open **Model fingerprint** to compare models from Codex++, Magpie or a Codex subscription. Each selected model receives three prompts. Retry failed samples individually or together without repeating successful calls. To compare replies you already have, choose **Manual**.
+
+Use **Check for updates** to refresh the [Dubias](https://github.com/Ikaleio/dubias) reference library. Results measure similarity to the models in that library and cannot establish model identity.
+
 ## Track resets
 
 Open **Reset tracker** for announcements, a reset calendar and Codex service status. Choose **Enable alerts** to receive notifications about global resets, banked resets and unused quota before an announced reset. Refresh your account to check whether its limits have changed.

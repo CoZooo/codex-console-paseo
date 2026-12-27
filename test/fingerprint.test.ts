@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict'
+import {mkdtemp} from 'node:fs/promises'
+import type {IncomingMessage} from 'node:http'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {Readable} from 'node:stream'
+import {setImmediate} from 'node:timers/promises'
+import {test} from 'node:test'
+import {fingerprintRpc,type FingerprintState,type Job,type Command} from '../shared/fingerprint.ts'
+import {Fingerprints} from '../server/fingerprint/index.ts'
+import {FingerprintHistory} from '../server/fingerprint/history.ts'
+import {protocols,type Catalog,type Sender} from '../server/fingerprint/sources.ts'
+import {generateChallenges} from '../server/fingerprint/core.ts'
+
+const start:Command={action:'start',targets:[{account:'test',model:'one'},{account:'test',model:'two'}],
+  timeout:30,effort:'high',parallel:1}
+const reply=Array.from({length:340},(_,i)=>String(i%355+1)).join(',')
+const ok=(content=reply)=>Object.assign(Readable.from([Buffer.from(JSON.stringify({
+  model:'served',choices:[{message:{content},finish_reason:'stop'}],
+}))]),{statusCode:200,headers:{'content-type':'application/json'}}) as unknown as IncomingMessage
+
+async function fixture(send:Sender['send']) {
+  const root=await mkdtemp(join(tmpdir(),'fp-history-'))
+  const history=new FingerprintHistory(root)
+  const versions:string[]=[]
+  let info={version:'a'.repeat(40),models:['a','b'],samples:44,builtAt:'2026-01-10',checkedAt:Date.now()}
+  const bank={
+    info:async()=>info,
+    update:async()=>info={...info,version:'b'.repeat(40)},
+    load:async(version=info.version)=>{
+      versions.push(version)
+      return {info:{...info,version},score:(inputs:{text:string}[])=>{
+        const used_outputs=inputs.filter(x=>x.text).length
+        return {used_outputs,sequence:{model_like:true},results:[{model:'a',display_name:'A',family_name:'family',
+          probability:used_outputs===3?0.82:null,score:1.24}]}
+      }}
+    },
+  }
+  let catalogs=0
+  const catalog=async():Promise<Catalog>=>{
+    catalogs++
+    return {sources:[{id:'test',kind:'magpie',models:['one','two'],name:'test'}],
+      resolve:t=>t.account==='test'?{protocol:'chat_completions',send}:undefined}
+  }
+  const open=()=>new Fingerprints(bank,catalog,history)
+  return {open,history,versions,bank,catalogs:()=>catalogs}
+}
+
+async function waitFor(engine:Fingerprints,ready:(state:FingerprintState)=>boolean) {
+  for(let i=0;i<100;i++){
+    const state=await engine.handle({action:'state'})
+    if (ready(state)) return fingerprintRpc.output.parse(state)
+    await setImmediate()
+  }
+  throw Error('not settled')
+}
+const done=(engine:Fingerprints)=>waitFor(engine,s=>s.active?.state!=='running' && !s.updating)
+
+test('a reopened batch retries only selected failures with the exact original questions, options and bank',async()=>{
+  const sent:string[]=[]
+  const fx=await fixture(async(prompt,effort)=>{
+    assert.equal(effort,'high')
+    sent.push(prompt)
+    if (sent.length===2) throw Error('confidential failure')
+    if (sent.length===6) return ok('not enough 1, 2, 3')
+    return ok()
+  })
+  let engine=fx.open()
+  await engine.handle(start)
+  const first=(await done(engine)).active!
+  assert.equal(first.ok,4)
+  assert.equal(first.failed,2)
+  assert.equal(first.targets[0].samples[1].error,'network')
+  assert.equal(first.targets[1].samples[2].error,'insufficient')
+  assert.equal(first.targets[1].ranking[0].probability,null)
+  assert.deepEqual(sent.slice(0,3),sent.slice(3))
+  assert.equal(JSON.stringify(first).includes('confidential'),false)
+  await engine.handle({action:'update'})
+  await done(engine)
+  engine.dispose()
+  engine=fx.open()
+  assert.equal(fingerprintRpc.input.safeParse({action:'retry',id:first.id,sample:1}).success,false)
+  assert.equal((await engine.handle({action:'retry',id:first.id,target:0,sample:0})).error,'noFailures')
+  await engine.handle({action:'retry',id:first.id,target:0,sample:1})
+  const middle=(await done(engine)).active!
+  assert.equal(middle.ok,5)
+  assert.equal(middle.targets[0].ranking[0].probability,0.82)
+  assert.deepEqual(middle.targets[1],JSON.parse(JSON.stringify(first.targets[1])))
+  await engine.handle({action:'retry',id:first.id})
+  const final=await done(engine)
+  assert.equal(final.active?.ok,6)
+  assert.equal(final.history.length,1)
+  assert.deepEqual(final.active?.targets.map(t=>t.samples.map(s=>s.attempts)),[[1,2,1],[1,1,2]])
+  assert.deepEqual(sent.slice(6),[sent[1],sent[5]])
+  assert.deepEqual(fx.versions,[first.version,first.version,first.version])
+  assert.notEqual(first.version,final.bank?.version)
+  await engine.handle({action:'clear'})
+  assert.deepEqual((await done(fx.open())).history,[])
+})
+
+test('cancel stops running work and leaves completed samples intact; duplicate launches cannot spend quota',async()=>{
+  let calls=0
+  const fx=await fixture(async(_prompt,_effort,signal)=>{
+    if (++calls===2) await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+    return ok()
+  })
+  const engine=fx.open()
+  const result=await engine.handle(start)
+  const id=result.active!.id
+  await waitFor(engine,()=>calls===2)
+  assert.equal((await engine.handle(start)).error,'busy')
+  assert.equal((await engine.handle({action:'update'})).error,'busy')
+  assert.equal((await engine.handle({action:'cancel',id:'wrong'})).error,'missing')
+  await engine.handle({action:'cancel',id})
+  const job=(await done(engine)).active!
+  assert.equal(job.state,'cancelled')
+  assert.equal(job.ok,1)
+  assert.equal(job.failed,5)
+  assert.equal(calls,2)
+  await engine.handle({action:'retry',id})
+  assert.equal((await done(engine)).active!.ok,6)
+  assert.equal(calls,7)
+})
+
+test('manual analysis never opens a gateway or keeps pasted prose, even after an interrupted save',async()=>{
+  const fx=await fixture(async()=>assert.fail())
+  const engine=fx.open()
+  const prompts=generateChallenges()
+  await engine.handle({action:'manual',prompts,replies:['private note '+reply,reply,'']})
+  const job=(await done(engine)).active!
+  assert.equal(job.ok,2)
+  assert.ok(!JSON.stringify(fx.history.recent()).includes('private note'))
+  assert.equal((await engine.handle({action:'retry',id:job.id})).error,'missing')
+  assert.equal(fx.catalogs(),0)
+  const interrupted:Job={...job,state:'running',manual:false}
+  interrupted.targets[0].samples[2].state='running'
+  fx.history.save(interrupted)
+  assert.equal((await done(fx.open())).active?.state,'cancelled')
+})
+
+test('a gateway catalog preserves the native text protocol and excludes media and routing groups',()=>{
+  const items=[{id:'one/s',native_endpoints:['/v1/responses']},{id:'two/s',native_endpoints:['/v1/messages']},
+    {id:'audio/s',modalities:{output:['audio']}},{id:'key/s',type:'embedding'},{id:'img/t',kind:'image'},
+    {id:'group/s'},{id:'proxy/id',magpie_cards:[]},{id:'chat/s'}]
+  assert.deepEqual([...protocols(items,'magpie')],[['one/s','responses'],['two/s','messages'],['chat/s','chat_completions']])
+})
+
+test('offline first use preserves the manual samples for editing without sending prompts',async()=>{
+  const fx=await fixture(async()=>assert.fail())
+  const engine=new Fingerprints({...fx.bank,info:async()=>undefined,update:async()=>{throw Error('proxy')}},
+    async()=>assert.fail(),fx.history)
+  const prompts=generateChallenges()
+  await engine.handle({action:'manual',prompts,replies:[reply,reply,'']})
+  const state=await done(engine)
+  assert.equal(state.bankError,'proxy')
+  const saved=fx.history.recent()[0]
+  assert.equal(saved.ok,2)
+  assert.equal(saved.targets[0].samples[1].numbers?.length,prompts[1].expected_count)
+  assert.equal(saved.state,'failed')
+})
+
+test('cancellation during discovery never reports an unavailable model or sends a request',async()=>{
+  const fx=await fixture(async()=>assert.fail())
+  let entered=false
+  const engine=new Fingerprints(fx.bank,async signal=>{
+    entered=true
+    await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}))
+    return {sources:[],resolve:()=>undefined}
+  },fx.history)
+  const first=await engine.handle(start)
+  await waitFor(engine,()=>entered)
+  await engine.handle({action:'cancel',id:first.active!.id})
+  const state=await done(engine)
+  assert.ok(state.active!.targets.every(t=>t.samples.every(s=>s.state==='cancelled' && !s.attempts)))
+})
+
+test('retrying a ranking failure reuses all successful samples even if the gateway is gone',async()=>{
+  const fx=await fixture(async()=>ok())
+  const good=fx.bank.load
+  const broken=new Fingerprints({...fx.bank,load:async()=>({...await good(),score:()=>{throw Error('scoring')}})},
+    async()=>({sources:[],resolve:()=>({protocol:'responses',send:async()=>ok()})}),fx.history)
+  await broken.handle(start)
+  const job=(await done(broken)).active!
+  assert.equal(job.ok,6)
+  assert.equal(job.targets[0].error,'scoring')
+  const fresh=fx.open()
+  await fresh.handle({action:'retry',id:job.id})
+  const result=(await done(fresh)).active!
+  assert.equal(result.targets[0].ranking[0].probability,0.82)
+  assert.equal(fx.catalogs(),0)
+})

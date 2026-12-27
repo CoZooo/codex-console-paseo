@@ -45,6 +45,55 @@ export async function viaProxy(route: Route, resolve = systemProxy): Promise<Inc
   return tunnelRequest(route,resolve)
 }
 
+export async function dubiasFile(file:'bank'|'detector'|'revision'|'tree',revision:string,proxy:Proxy,signal:AbortSignal) {
+  if (file!=='revision' && !/^[a-f0-9]{40}$/.test(revision)) throw Error('invalidBank')
+  const api=file==='revision'||file==='tree'
+  const host=api?'api.github.com':'raw.githubusercontent.com'
+  const path=file==='revision'?'/repos/Ikaleio/dubias/commits/main':
+    file==='tree'?'/repos/Ikaleio/dubias/git/trees/'+revision+'?recursive=1':
+    '/Ikaleio/dubias/'+revision+'/data/'+(file==='bank'?'unified_bank.json':'shared_detector.bin')
+  const limit={revision:1,tree:6,bank:64,detector:48}[file]*1024*1024
+  const headers={'User-Agent':'Codex-Console',Accept:file==='revision'?'application/vnd.github.sha':'*/*'}
+  const response=await tunnelRequest({host,path,headers,signal},async()=>proxy)
+  if (response.statusCode!==200 || Number(response.headers['content-length'])>limit) {
+    response.destroy()
+    throw Error('download')
+  }
+  return readBody(response,limit)
+}
+
+// 本机网关只接受本机代理隧道；不把回环地址或认证信息交给远程代理。
+export function localGateway(proxy:Proxy,port:number,path:string,headers:Record<string,string>,signal:AbortSignal,body?:Buffer) {
+  if (!['127.0.0.1','localhost','::1'].includes(proxy.host) || !Number.isInteger(port) || port<1024 ||
+      port>65535 || port===proxy.port || !/^\/(?:gw\/codex\/)?v1\/(?:models|responses|chat\/completions|messages|magpie\/quotas\?kept=1)$/.test(path)) {
+    throw Error('proxy')
+  }
+  for (const [name,value] of Object.entries(headers)) {
+    validateHeaderName(name)
+    validateHeaderValue(name,value)
+  }
+  const target='127.0.0.1:'+port
+  return new Promise<IncomingMessage>((resolve,reject)=>{
+    const tunnel=request({hostname:proxy.host,port:proxy.port,method:'CONNECT',path:target,headers:{Host:target},agent:false,signal})
+    tunnel.setTimeout(8000,()=>tunnel.destroy(Error('timeout')))
+    tunnel.on('error',reject)
+    tunnel.once('connect',(reply,socket,head)=>{
+      if (reply.statusCode!==200 || head.length || signal.aborted) {
+        socket.destroy()
+        reject(Error('proxy'))
+        return
+      }
+      socket.setTimeout(0)
+      const upstream=request({hostname:'127.0.0.1',port,path,method:body?'POST':'GET',signal,
+        createConnection:()=>socket,headers:{...headers,Host:target,Connection:'close','Accept-Encoding':'identity',
+          ...(body?{'Content-Length':String(body.length)}:{})}},resolve)
+      upstream.on('error',e=>{socket.destroy();reject(e)})
+      upstream.end(body)
+    })
+    tunnel.end()
+  })
+}
+
 export const resetEndpoints = {
   status: ['codex-resets.com','/api/v1/status'],
   resets: ['codex-resets.com','/api/v1/resets?limit=100'],
