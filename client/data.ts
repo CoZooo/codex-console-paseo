@@ -4,6 +4,7 @@ import { displayRpc, editRpc, policyRpc } from "../shared/contracts.ts";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dashboardRpc, enableRpc, excludeRpc, refreshRpc, rotationRpc, selectRpc, statsRpc } from "../shared/contracts.ts";
 import type { Dashboard } from "../shared/types.ts";
+import { quotaWindows } from "../shared/quota.ts";
 import { createContext, useContext, useLayoutEffect, useRef } from "react";
 
 export const PageVisible = createContext(true)
@@ -37,6 +38,7 @@ export function useDashboard(host: string, agentId?: string, interval: number | 
       ...data,
       accounts:data.accounts.map(account => ({
         ...account,
+        windows:quotaWindows(account.plan,account.windows),
         error:account.error && translate(account.error),
         weekly:account.weekly && {...account.weekly,reason:account.weekly.reason && translate(account.weekly.reason)},
       })),

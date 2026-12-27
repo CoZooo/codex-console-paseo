@@ -7,8 +7,10 @@ import type { PluginServerContext } from '@getpaseo/plugin/server'
 import contribute from '../index.server.ts'
 import { dashboardRpc } from '../shared/contracts.ts'
 import { Preferences } from '../server/preferences.ts'
+import { ResetTracker } from '../server/resets/index.ts'
 
 test('gateway sessions retain their launch settings and usage when independent routing is on or off', async t => {
+  t.mock.method(ResetTracker.prototype,'register',()=>()=>{})
   const root = await mkdtemp(join(tmpdir(),'console-gateways-'))
   const home = join(root,'codex')
   const plus = join(root,'plus')

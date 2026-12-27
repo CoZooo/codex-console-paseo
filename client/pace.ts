@@ -1,5 +1,6 @@
 import type { Account, Dashboard, QuotaWindow } from "../shared/types.ts";
 import { earlyReset, type ResetHint } from "../shared/resets.ts";
+import { quotaWindows } from "../shared/quota.ts";
 export function remaining(period: QuotaWindow, now: number) {
   if (period.resetAt && period.resetAt <= now) return null;
   return Math.max(0, Math.min(100, 100 - period.used));
@@ -10,10 +11,17 @@ export function displayed(data?: Dashboard) {
   return data.accounts.find(a => a.id === data.shownId);
 }
 
-export function quotaMeter(account: Account | undefined, minutes: 300 | 10080, now: number, hint?: ResetHint) {
-  const period = account?.windows.reduce<QuotaWindow | undefined>((previous, next) =>
-    next.minutes === minutes && (!previous || next.used > previous.used) ? next : previous, undefined);
+export function quotaMeter(account: Account | undefined, minutes: number, now: number, hint?: ResetHint) {
+  const period = account && quotaWindows(account.plan, account.windows).reduce<QuotaWindow | undefined>((previous, next) =>
+    next.minutes === minutes && (!next.resetAt || next.resetAt > now) && (!previous || next.used > previous.used) ? next : previous, undefined);
   return { ...windowMeter(period, minutes, now, account?.kind === "chatgpt" ? hint : undefined), minutes };
+}
+
+export function quotaMeters(account: Account | undefined, now: number, hint?: ResetHint) {
+  if (!account) return [];
+  const durations = new Set(account.windows.map(w => w.minutes));
+  return [...durations].sort((a,b) => a-b).map(minutes => quotaMeter(account, minutes, now, hint))
+    .filter(meter => meter.value !== null);
 }
 
 export function windowMeter(period: QuotaWindow | undefined, minutes: number, now: number, hint?: ResetHint) {

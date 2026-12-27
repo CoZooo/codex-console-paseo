@@ -20,6 +20,116 @@ const account:Account={id:'a',kind:'chatgpt',label:'First',status:'ready',source
   windows:[{minutes:300,used:50,resetAt:now+hour/4},{minutes:10080,used:80,resetAt:now+84*hour}]}
 const prefs={resetAlerts:true,resetSince:now-5*hour,resetSent:[]}
 
+test('automatic checks run every 15 minutes without alerts, sleep until the deadline and retry offline',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now})
+  const interval=15*60_000
+  const target=now+49*60_000
+  const root=await mkdtemp(join(tmpdir(),'reset-poll-'))
+  const settings=new Preferences(root)
+  const send=t.mock.fn(async()=>({status:'sent'}))
+  const server={handle(){},notifications:{send}} as unknown as PluginServerContext
+  const accounts=t.mock.fn(async()=>[account])
+  const proxy={host:'127.0.0.1',port:8888}
+  let online=true
+  const calls:FeedKey[]=[]
+  const tracker=new ResetTracker(server,settings,accounts,async()=>online?proxy:null,async(key,via)=>{
+    assert.deepEqual(via,proxy)
+    calls.push(key)
+    const announced=Date.now()>=now+interval && Date.now()<target
+    if (key==='status') return {data:{stats:{total:4},scheduled_reset:announced?{
+      id:'2',status:'scheduled',reset_type:'regular',text:'Scheduled',
+      announced_at:new Date(Date.now()).toISOString(),scheduled_for:new Date(target).toISOString(),
+    }:null}}
+    if (key==='timeline') return {events:[]}
+    return {updated_at:new Date(Date.now()).toISOString(),reset_outlook:{probabilities:{rounded_24h:20}}}
+  })
+  const updates=t.mock.method(tracker,'update')
+  const close=tracker.register()
+  t.after(close)
+  await updates.mock.calls[0].result
+  assert.equal(await tracker.hint(),undefined)
+  assert.deepEqual(calls.sort(),['forecast','status','timeline'])
+  t.mock.timers.tick(interval-1)
+  assert.equal(updates.mock.callCount(),1)
+  assert.equal(await tracker.hint(),undefined)
+  t.mock.timers.tick(1)
+  await updates.mock.calls[1].result
+  assert.equal((await tracker.hint())?.target,target)
+  assert.equal(calls.length,6)
+  t.mock.timers.tick(target-Date.now()-1)
+  assert.equal(updates.mock.callCount(),2)
+  assert.equal(calls.length,6)
+  online=false
+  t.mock.timers.tick(1)
+  await updates.mock.calls[2].result
+  assert.equal(calls.length,6)
+  assert.equal(await tracker.hint(),undefined)
+  online=true
+  t.mock.timers.tick(interval)
+  await updates.mock.calls[3].result
+  assert.equal(calls.length,9)
+  assert.equal(send.mock.callCount(),0)
+  assert.equal(accounts.mock.callCount(),0)
+  assert.equal((await settings.read()).resetAlerts,false)
+  close()
+  t.mock.timers.tick(2*interval)
+  assert.equal(updates.mock.callCount(),4)
+})
+
+test('reopening the page or restarting during a scheduled reset uses cache and only reminds locally',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now})
+  const root=await mkdtemp(join(tmpdir(),'reset-scheduled-'))
+  const target=now+97*60_000
+  const sent:string[]=[]
+  const server={handle(){},notifications:{send:async({key}:{key:string})=>{
+    sent.push(key)
+    return {status:'sent'}
+  }}} as unknown as PluginServerContext
+  const calls:FeedKey[]=[]
+  const build=()=>new ResetTracker(server,new Preferences(root),async()=>[{...account,updatedAt:Date.now()}],
+    async()=>({host:'127.0.0.1',port:8888}),async key=>{
+      calls.push(key)
+      if(key==='status') return {data:{stats:{total:4},scheduled_reset:{
+        id:'7',status:'scheduled',reset_type:'regular',text:'Scheduled',
+        announced_at:new Date(now-1).toISOString(),scheduled_for:new Date(target).toISOString(),
+      }}}
+      if(key==='timeline')return {events:[]}
+      if(key==='resets')return {data:[]}
+      if(key==='feed')return {tweets:[]}
+      if(key==='service')return {current:{codex:'operational'},checked_at:new Date(now).toISOString(),incidents:[]}
+      return {updated_at:new Date(now).toISOString(),reset_outlook:{probabilities:{rounded_24h:20}}}
+    })
+  const first=build()
+  await first.update()
+  assert.equal(calls.length,6)
+  t.mock.timers.tick(20*60_000)
+  await first.update({alerts:true})
+  await first.update()
+  assert.equal(calls.length,6)
+  const tracker=build()
+  const updates=t.mock.method(tracker,'update')
+  t.after(tracker.register())
+  await updates.mock.calls[0].result
+  assert.deepEqual(sent,[])
+  t.mock.timers.tick(target-Date.now()-hour)
+  await updates.mock.calls[1].result
+  assert.deepEqual(sent,['remaining-'+target])
+  await tracker.update()
+  assert.equal(calls.length,6)
+  assert.equal(sent.length,1)
+  await tracker.update({alerts:false})
+  t.mock.timers.tick(hour-10_000)
+  await tracker.update({refresh:true})
+  assert.equal(calls.length,12)
+  t.mock.timers.tick(10_000)
+  await updates.mock.calls.at(-1)!.result
+  assert.equal(calls.length,15)
+  assert.equal((await tracker.hint())?.latest,undefined)
+  t.mock.timers.tick(15*60_000)
+  await updates.mock.calls.at(-1)!.result
+  assert.equal(calls.length,18)
+})
+
 test('only an earlier scheduled global reset changes the pace marker, never the actual remaining quota or window',()=>{
   const hint=currentHint([plan,report],now,now+hour)
   const original=structuredClone(account)

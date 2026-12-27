@@ -17,7 +17,7 @@ export { Sidebar } from "./sidebar.tsx";
 
 function useOptions(data: Dashboard | undefined, scope: "draft" | "agent") {
   const { t } = useControls();
-  const { sources, shortQuota } = useFormat();
+  const { sources, shortQuota, planName } = useFormat();
   if (!data) return { choices: [], selected: undefined };
   const now = Date.now();
   const label = (id?: string | null) => {
@@ -38,7 +38,7 @@ function useOptions(data: Dashboard | undefined, scope: "draft" | "agent") {
     ...(automatic ? [{ value: "auto", label: t("choice.autoOption"), description: label(data.recommendedId) ?? t("choice.strategy") }] : []),
     ...data.accounts.filter(a => a.status === "ready").map(a => ({
       value: a.id, label: accountName(a, data.accounts),
-      description: [a.plan || (a.kind === "api-key" ? t("apiKey") : null), a.sources.map(source => sources[source]).join(" / "), shortQuota(a, now)].filter(Boolean).join(" · "),
+      description: [planName(a.plan) || (a.kind === "api-key" ? t("apiKey") : null), a.sources.map(source => sources[source]).join(" / "), shortQuota(a, now)].filter(Boolean).join(" · "),
     })),
   ];
   return { choices, selected: data.pendingChoice ?? (active === undefined ? "default" : active ?? (automatic ? "auto" : undefined)) };

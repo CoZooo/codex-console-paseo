@@ -1,4 +1,5 @@
 import type { Credential, QuotaWindow } from '../../shared/types.ts'
+import { quotaWindows } from '../../shared/quota.ts'
 import { object, rows, sameLogin, str, subscription, type Json } from './auth.ts'
 
 function windows(record: Json, now: number): QuotaWindow[] {
@@ -44,7 +45,7 @@ export function magpie(logins: Json[], quotas: Json, providers: Json[], now: num
     const exact = pin && (q.pin === pin || quotas[pin] === record)
     const unique = key && names.get(key) === 1 && (!q.user || str(q.user)?.toLowerCase() === key)
     if (!q.from && !q.gatewayKey && (!q.pin || q.pin === pin) && (exact || unique)) {
-      login.windows = windows(record, now)
+      login.windows = quotaWindows(login.plan,windows(record, now))
       const readAt = Date.parse(str(q.readAt) ?? str(record.at) ?? '')
       if (login.windows.length && Number.isFinite(readAt)) login.quotaAt = readAt
     }

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { publicTokens, radarData, type RadarData, type RadarKey } from '../../shared/radar.ts'
 import { parseBenchmarks,parseTrends } from './benchmarks.ts'
+import { acceptsWindow } from '../../shared/quota.ts'
 
 const date=z.string().transform(s=>Date.parse(s)).pipe(z.number().int().positive())
 const count=z.number().int().nonnegative()
@@ -35,6 +36,7 @@ function quotas(raw:unknown) {
     const parsed=group.safeParse(entry)
     if (!parsed.success) continue
     const g=parsed.data
+    if (!acceptsWindow(g.plan,g.window.minutes)) continue
     const id=g.plan+':'+g.window.minutes
     if ((rows.get(id)?.at??0)>=g.updatedAt || g.updatedAt>data.asOf+120_000) continue
     const valid=g.dataStatus==='available' && g.sampleCount>=data.minimumDevices &&

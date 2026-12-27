@@ -3,6 +3,7 @@ import { Icon } from '@getpaseo/plugin/client/ui'
 import { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import type { RadarData } from '../shared/radar.ts'
+import { acceptsWindow } from '../shared/quota.ts'
 import { useFormat } from './format.ts'
 import { Bar, Button, ui, useTheme } from './ui.tsx'
 import en from './locales/radarCommunity/en.json'
@@ -162,16 +163,19 @@ function QuotaChart({history}:{history:History}) {
 
 export function CommunityQuota({quotas,history,now}:{quotas:Quotas;history?:History;now:number}) {
   const {t,panel,heading,caption,stamp}=useCommunity()
-  const [minutes,setMinutes]=useState(10080)
+  const [selected,setSelected]=useState(10080)
+  const available=quotas.rows.filter(r=>acceptsWindow(r.plan,r.minutes))
+  const hasFive=available.some(r=>r.minutes===300)
+  const minutes=hasFive?selected:10080
   const priorities:string[]=[...plans,'plus','team']
   const rank=(plan:string)=>priorities.includes(plan)?priorities.indexOf(plan):priorities.length
-  const rows=quotas.rows.filter(r=>r.minutes===minutes).sort((a,b)=>rank(a.plan)-rank(b.plan)||a.plan.localeCompare(b.plan))
+  const rows=available.filter(r=>r.minutes===minutes).sort((a,b)=>rank(a.plan)-rank(b.plan)||a.plan.localeCompare(b.plan))
   return <View style={panel}>
     <View style={{...ui.wrap,justifyContent:'space-between'}}>
       <Text style={heading}>{t('title')}</Text>
       <View style={ui.wrap}>
-        <Button compact label={t('weekly')} selected={minutes===10080} onPress={()=>setMinutes(10080)}/>
-        <Button compact label={t('five')} selected={minutes===300} onPress={()=>setMinutes(300)}/>
+        <Button compact label={t('weekly')} selected={minutes===10080} onPress={()=>setSelected(10080)}/>
+        {hasFive?<Button compact label={t('five')} selected={minutes===300} onPress={()=>setSelected(300)}/>:null}
       </View>
     </View>
     <View style={{...ui.wrap,justifyContent:'space-between'}}>

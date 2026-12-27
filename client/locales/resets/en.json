@@ -30,7 +30,7 @@
   "cached": "Showing the last available update.",
   "alerts": "Enable alerts",
   "disable": "Turn off alerts",
-  "alertInfo": "Checks every 5 minutes for reset announcements, banked resets and unused quota in the last hour before a scheduled reset.",
+  "alertInfo": "Get notified about scheduled resets, global resets, banked resets and unused quota in the hour before a scheduled reset.",
   "latest": "Last global reset",
   "next": "Announced reset",
   "by": "Expected by {{time}}",

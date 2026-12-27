@@ -6,7 +6,7 @@
   "sidebar": {
     "short": "控制台",
     "open": "打开 Codex 控制台",
-    "summary": "{{name}} 剩余额度，5 小时 {{five}}，7 天 {{week}}",
+    "summary": "{{name}} 剩余额度：{{limits}}",
     "count": "{{active}} / {{total}} 个账号已登录",
     "ratio": "{{active}}/{{total}}",
     "five": "5H",

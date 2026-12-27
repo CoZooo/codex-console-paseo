@@ -4,6 +4,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Preferences } from '../server/preferences.ts'
+import { ResetTracker } from '../server/resets/index.ts'
 import { consolidatePrices, effectivePrice, estimate, pricingKey, standardPrice } from '../shared/pricing.ts'
 import { price, pricingRpc, resetPricingRpc, priceRpc } from '../shared/contracts.ts'
 import { enrich, weeklyEstimate } from '../server/capacity/estimate.ts'
@@ -99,6 +100,7 @@ test('manual sampling restricts both cost and tokens to the chosen window and ap
 })
 
 test('price RPC works without any usage, persists edits, and restores one or all without changing routing', async t=>{
+  t.mock.method(ResetTracker.prototype,'register',()=>()=>{})
   const root=await mkdtemp(join(tmpdir(),'console-price-'))
   const keys=['CODEX_HOME','CODEX_PLUS_STATE_DIR','XDG_CONFIG_HOME','PASEO_HOME']
   const before={...process.env}

@@ -1,8 +1,10 @@
 import { defineRpc } from '@getpaseo/plugin'
 import { z } from 'zod'
 import type { Account, QuotaWindow } from './types.ts'
+import { quotaWindows } from './quota.ts'
 
 export const sites = ['codex-resets.com','codex-reset.com'] as const
+export const resetPollInterval = 15*60_000
 const source = z.enum(sites)
 export type Source = z.infer<typeof source>
 export type FeedKey = 'status'|'resets'|'forecast'|'timeline'|'feed'|'service'
@@ -67,7 +69,7 @@ export function earlyReset(period:QuotaWindow|undefined, hint:ResetHint|undefine
 export function resetAdvice(account:Account, hint:ResetHint|undefined, now:number) {
   if (!hint || hint.expires <= now || account.kind !== 'chatgpt' || !['ready','limited'].includes(account.status)) return
   if (hint.latest && hint.latest > (account.updatedAt ?? 0) && now - hint.latest < 86_400_000) return 'refresh'
-  if (account.status !== 'ready' || !account.windows.some(w=>earlyReset(w,hint,now) && w.used < 100)) return
+  if (account.status !== 'ready' || !quotaWindows(account.plan,account.windows).some(w=>earlyReset(w,hint,now) && w.used < 100)) return
   if (account.error || !account.updatedAt || now-account.updatedAt>=3_600_000 || account.updatedAt>now) return 'stale'
   return 'remaining'
 }

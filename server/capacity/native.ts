@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import * as zlib from 'node:zlib'
 import type { Identity } from '../../shared/types.ts'
+import { quotaWindows } from '../../shared/quota.ts'
 import { object, str, type Json } from '../accounts/auth.ts'
 import { opaqueId } from '../accounts/identity.ts'
 import type { Evidence, Point, Usage } from './types.ts'
@@ -55,15 +56,17 @@ function usage(p: Json, at: number, id: string): Usage | undefined {
 
 function limits(source: Json, at: number, id: string): Point[] {
   if (source.limit_id != null && source.limit_id !== 'codex') return []
+  const plan = typeof source.plan_type === 'string' && /^[a-z0-9_-]{1,48}$/i.test(source.plan_type)
+    ? source.plan_type.toLowerCase() : undefined
   const points: Point[] = []
   for (const w of [object(source.primary), object(source.secondary)]) {
     const minutes = w.window_minutes
     const used = w.used_percent
     const resetAt = tokenCount(w.resets_at) * 1000
     if ((minutes === 300 || minutes === 10080) && typeof used === 'number' && used >= 0 && used <= 100 &&
-      resetAt > at && resetAt - at <= minutes * 60_000 + 1000) points.push({ id, at, resetAt, used, minutes })
+      resetAt > at && resetAt - at <= minutes * 60_000 + 1000) points.push({ id, at, resetAt, used, minutes, ...(plan ? {plan} : {}) })
   }
-  return points
+  return quotaWindows(plan,points)
 }
 
 function consume(scan: Scan, line: Buffer, from: number) {

@@ -2,6 +2,7 @@ import { message } from './messages.ts'
 import { z } from 'zod'
 import { readBody, viaProxy } from './proxy.ts'
 import type { Credential, QuotaWindow } from '../shared/types.ts'
+import { quotaWindows } from '../shared/quota.ts'
 
 export type Reading = {
   windows: QuotaWindow[]
@@ -21,16 +22,17 @@ const usage = z.object({
   rate_limit: z.object({primary_window: quota.nullish(), secondary_window: quota.nullish()}),
 })
 
-export function parseUsage(raw: unknown): Reading {
+export function parseUsage(raw: unknown, fallbackPlan?:string): Reading {
   const data = usage.parse(raw)
+  const plan = data.plan_type?.trim() || fallbackPlan
   const limits = data.rate_limit
-  const windows = [limits.primary_window, limits.secondary_window].flatMap(w => w ? [{
+  const windows = quotaWindows(plan,[limits.primary_window, limits.secondary_window].flatMap(w => w ? [{
     minutes: Math.round(w.limit_window_seconds / 60),
     used: Math.min(100, Math.max(0, w.used_percent)),
     resetAt: w.reset_at ? w.reset_at * 1000 : null,
-  }] : [])
+  }] : []))
   if (!windows.length) throw new Error(message('noWindows'))
-  return {windows, plan: data.plan_type, updatedAt: Date.now()}
+  return {windows, plan, updatedAt: Date.now()}
 }
 
 export function authHeaders(login: Credential): Record<string, string> {
@@ -52,5 +54,5 @@ export async function lookup(login: Credential, send = viaProxy) {
     response.destroy()
     return response.statusCode ?? 500
   }
-  return parseUsage(JSON.parse((await readBody(response, 1024 * 1024)).toString('utf8')))
+  return parseUsage(JSON.parse((await readBody(response, 1024 * 1024)).toString('utf8')),login.plan)
 }

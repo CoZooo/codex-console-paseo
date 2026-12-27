@@ -6,7 +6,7 @@ import type { Account, Dashboard } from "../shared/types.ts";
 import { useActions, useDashboard } from "./data.ts";
 import { accountName, useFormat } from "./format.ts";
 import { useControls } from "./controlMessages.ts";
-import { displayed, fitsCaption, quotaMeter, type Meter } from "./pace.ts";
+import { displayed, fitsCaption, quotaMeters, type Meter } from "./pace.ts";
 import { Button, ConsoleTheme, Notice, ui, useTheme } from "./ui.tsx";
 import { useAppearance } from "./appearance.tsx";
 import { ResetNote } from "./resetNote.tsx";
@@ -43,7 +43,8 @@ function Gauge({ meter, compact = false }: { meter: Meter; compact?: boolean }) 
   const [width, setWidth] = useState(0);
   const { t, amount, reset: resetText } = useQuotaLabels();
   const { minutes, value, tone, marker, delta, ahead } = meter;
-  const label = t(minutes === 300 ? "sidebar.five" : "sidebar.week");
+  const { duration } = useFormat();
+  const label = minutes === 300 ? t("sidebar.five") : minutes === 10080 ? t("sidebar.week") : duration(minutes,true).toUpperCase();
   const reset = resetText(delta);
   const height = compact ? 6 : 4;
   const fill = tone === "danger" ? c.statusDanger : tone === "warning" ? c.statusWarning : c.accent;
@@ -81,7 +82,7 @@ function QuotaRow({ account, data, actions, now, openUsage }: {
 }) {
   const { c } = useTheme();
   const { t } = useControls();
-  const { stamp, statuses } = useFormat();
+  const { stamp, statuses, planName } = useFormat();
   const paceHint = t("sidebar.paceHint");
   const [hint, setHint] = useState(false);
   const name = accountName(account, data.accounts);
@@ -92,9 +93,9 @@ function QuotaRow({ account, data, actions, now, openUsage }: {
   const available = account.status === "ready" || account.status === "limited";
   const subscription = account.kind === "chatgpt";
   const canDisplay = subscription && (available || account.windows.length > 0);
-  const periods = [quotaMeter(account, 300, now, data.resetHint), quotaMeter(account, 10080, now, data.resetHint)];
+  const periods = quotaMeters(account, now, data.resetHint);
   const hasPace = periods.some(p => p.marker !== undefined);
-  const details = [account.kind === "api-key" ? t("apiKey") : account.plan, account.status !== "ready" && statuses[account.status]]
+  const details = [account.kind === "api-key" ? t("apiKey") : planName(account.plan), account.status !== "ready" && statuses[account.status]]
     .filter(Boolean).join(" · ");
   return <View style={{
     gap: 6, paddingVertical: single ? 4 : 8, paddingHorizontal: single ? 2 : 8, borderRadius: 8,
@@ -128,7 +129,7 @@ function QuotaRow({ account, data, actions, now, openUsage }: {
             </Text>}
         </Pressable> : null}
     </View>
-    {canDisplay ? <View style={{ flexDirection: "row", gap: 12 }}>
+    {canDisplay && periods.length ? <View style={{ flexDirection: "row", gap: 12 }}>
       {periods.map(meter => <Gauge key={meter.minutes} meter={meter} />)}
     </View> : null}
     <View style={{ ...ui.row, minHeight: 26 }}>
@@ -237,12 +238,12 @@ export function ConsoleEntry({ layout, currentScreen, openScreen }: PluginSideba
 
 export function Sidebar({ host, currentScreen, openPopover, openScreen, theme, layout }: PluginSidebarItemProps) {
   const { t, amount } = useQuotaLabels();
+  const { duration } = useFormat();
   const { data } = useDashboard(host.id, undefined, 60_000);
   const [width, setWidth] = useState(0);
   const now = useNow(60_000);
   const account = displayed(data);
-  const five = quotaMeter(account, 300, now, data?.resetHint);
-  const week = quotaMeter(account, 10080, now, data?.resetHint);
+  const periods = quotaMeters(account, now, data?.resetHint);
   const { colors: c } = theme;
   const title = account && data ? accountName(account, data.accounts) : t("codex");
   const OverviewPopover = useCallback((props: PluginPopoverProps) =>
@@ -250,18 +251,20 @@ export function Sidebar({ host, currentScreen, openPopover, openScreen, theme, l
   if (!useAppearance(host.id).showSidebar) return null;
   const mobile = mobileLayout(layout);
   const show = () => mobile ? openScreen({ screenId: "console", params: { tab: "accounts" } }) : openPopover(OverviewPopover);
-  const summary = t("sidebar.summary", { name: title, five: amount(five.value), week: amount(week.value) });
+  const summary = periods.length ? t("sidebar.summary", {
+    name: title, limits: periods.map(m=>duration(m.minutes)+" "+amount(m.value)).join(" · "),
+  }) : t("sidebar.open");
   return (
     <ConsoleTheme.Provider value={theme}>
-      <Pressable accessibilityRole="button" accessibilityLabel={mobile ? t("sidebar.open") + " · " + summary : summary}
+      <Pressable accessibilityRole="button" accessibilityLabel={mobile && periods.length ? t("sidebar.open") + " · " + summary : summary}
         onPress={show} onLayout={event => setWidth(Math.round(event.nativeEvent.layout.width))}
         style={state => ({
           ...ui.row, width: "100%", minHeight: mobile ? 44 : 28, gap: 10, paddingVertical: 4, paddingHorizontal: 8, borderRadius: 8,
           backgroundColor: currentScreen?.screenId === "console" || state.pressed || (state as { hovered?: boolean }).hovered ? c.surface2 : undefined,
         })}>
         <ProviderIcon provider="codex" color={c.foregroundMuted} size={14} />
-        <Gauge meter={five} compact />
-        <Gauge meter={week} compact />
+        {!periods.length ? <Text style={{ ...ui.grow, color:c.foregroundMuted, fontSize:12 }}>{t("sidebar.open")}</Text> : null}
+        {periods.map(meter => <Gauge key={meter.minutes} meter={meter} compact />)}
       </Pressable>
     </ConsoleTheme.Provider>
   );

@@ -1,5 +1,5 @@
 import type { PluginServerContext } from '@getpaseo/plugin/server'
-import { resetPart, resetsRpc, sites, type FeedKey, type ResetEvent, type ResetHint, type ResetSnapshot } from '../../shared/resets.ts'
+import { resetPart, resetPollInterval, resetsRpc, sites, type FeedKey, type ResetEvent, type ResetHint, type ResetSnapshot } from '../../shared/resets.ts'
 import type { Account } from '../../shared/types.ts'
 import type { Preferences } from '../preferences.ts'
 import { message } from '../messages.ts'
@@ -18,6 +18,10 @@ export class ResetTracker {
   private attempts = new Map<FeedKey,number>()
   private controller = new AbortController()
   private notifying?:Promise<void>
+  private timer?:ReturnType<typeof setTimeout>
+  private registered=false
+  private resumeAt?:number
+  private nextPoll=0
   private settings:Preferences
   private server:PluginServerContext
   private accounts:()=>Promise<Account[]>
@@ -32,13 +36,11 @@ export class ResetTracker {
     this.load=load
   }
 
-  private async read(key:FeedKey, proxy:NonNullable<Awaited<ReturnType<typeof systemProxy>>>,force:boolean) {
+  private async read(key:FeedKey, proxy:NonNullable<Awaited<ReturnType<typeof systemProxy>>>,force:boolean,now:number) {
     if (this.pending.has(key)) return this.pending.get(key)
     const last=this.cache.entries.get(key)
-    const ttl=core.includes(key)?5*minute:15*minute
-    const now=Date.now()
-    const elapsed=now-(this.attempts.get(key)??0)
-    if (elapsed<30_000 || (!force && last && !last.failed && elapsed<ttl-5000)) return
+    const previous=this.attempts.get(key)
+    if (!force && previous!==undefined && now-previous<resetPollInterval) return
     this.attempts.set(key,now)
     const job=(async()=>{
       try {
@@ -63,7 +65,7 @@ export class ResetTracker {
     return list.flatMap(key=>{
       const part=this.cache.entries.get(key)
       if (!part) return []
-      if (live && (part.restored || part.failed || part.data.stale || now-part.at>15*minute)) return []
+      if (live && (part.restored || part.failed || part.data.stale || now-part.at>resetPollInterval)) return []
       return [part]
     })
   }
@@ -74,13 +76,15 @@ export class ResetTracker {
     return currentHint(mergeEvents(trusted.flatMap(p=>p.data.events)),Date.now())
   }
 
-  private async notify(events:ResetEvent[]) {
+  private async notify(events:ResetEvent[],localOnly:boolean) {
     const prefs=await this.settings.read()
     if (!prefs.resetAlerts || this.controller.signal.aborted) return
     const now=Date.now()
     const planned=currentHint(events,now)?.target
+    if (localOnly && (!planned || planned-now>60*minute || prefs.resetSent.includes('remaining-'+planned))) return
     const accounts=planned && planned-now<=60*minute ? await this.accounts() : []
     for (const alert of alertsFor(events,prefs,accounts,now)) {
+      if (localOnly && alert.title!=='resetSoon') continue
       const current=await this.settings.read()
       if (this.controller.signal.aborted || !current.resetAlerts || current.resetSince!==prefs.resetSince) break
       if (current.resetSent.includes(alert.key)) continue
@@ -99,26 +103,38 @@ export class ResetTracker {
       resetAlerts:alerts,resetSince:Date.now(),
     })
     const proxy=await this.proxy()
-    if (proxy && !this.controller.signal.aborted) {
-      await Promise.all((background?core:keys).map(key=>this.read(key,proxy,refresh)))
+    const target=(await this.hint())?.target
+    const now=Date.now()
+    const paused=!refresh && !!target && target>now
+    const due=this.resumeAt!==undefined && this.resumeAt<=now
+    if (!paused && !this.controller.signal.aborted) {
+      if (due) this.resumeAt=undefined
+      if (due || refresh || now>=this.nextPoll) this.nextPoll=now+resetPollInterval
+      if (proxy) await Promise.all((background?core:keys).map(key=>this.read(key,proxy,refresh||due,now)))
       this.cache.reconcile()
       await this.cache.save()
-      if ((await this.settings.read()).resetAlerts && !this.notifying) {
-        const active=mergeEvents(this.parts(core,true).flatMap(p=>p.data.events))
-        this.notifying=this.notify(active).finally(()=>{this.notifying=undefined})
+    }
+    const prefs=await this.settings.read()
+    if ((proxy || paused) && prefs.resetAlerts && !this.controller.signal.aborted) {
+      if (!this.notifying) {
+        const active=mergeEvents(this.parts(core,!paused).flatMap(p=>p.data.stale?[]:p.data.events))
+        this.notifying=this.notify(active,paused).finally(()=>{this.notifying=undefined})
       }
       await this.notifying?.catch(()=>{})
     }
+    const hint=await this.hint()
+    this.schedule(hint?.target,prefs.resetAlerts)
     const parts=this.parts(keys)
     const sources=sites.map(site=>{
       const wanted=keys.filter(key=>resetEndpoints[key][0]===site)
       const present=this.parts(wanted)
-      const fresh=present.filter(p=>!p.restored&&!p.failed&&!p.data.stale)
+      const fresh=present.filter(p=>(paused||!p.restored)&&!p.failed&&!p.data.stale)
+      const expected=paused?wanted.filter(key=>core.includes(key)||this.cache.entries.has(key)):wanted
       return {site,at:present.length?Math.max(...present.map(p=>p.at)):undefined,
-        status:!proxy||!fresh.length?'offline' as const:fresh.length<wanted.length?'partial' as const:'ok' as const}
+        status:!proxy||!fresh.length?'offline' as const:fresh.length<expected.length?'partial' as const:'ok' as const}
     })
     return {
-      alerts:(await this.settings.read()).resetAlerts,proxy:!!proxy,sources,hint:await this.hint(),
+      alerts:prefs.resetAlerts,proxy:!!proxy,sources,hint,
       events:mergeEvents(parts.flatMap(p=>p.data.events)),
       checkedAt:parts.length?Math.max(...parts.map(p=>p.at)):undefined,
       forecast:parts.find(p=>p.data.forecast)?.data.forecast,
@@ -127,14 +143,33 @@ export class ResetTracker {
     }
   }
 
+  private schedule(target:number|undefined,alerts:boolean) {
+    this.resumeAt=target
+    if (!this.registered || this.controller.signal.aborted) return
+    clearTimeout(this.timer)
+    const now=Date.now()
+    let wake=target??this.nextPoll
+    // 预告生效后仅唤醒本地余量检查，到点再向来源核实。
+    if (target && alerts) {
+      const reminder=target-60*minute
+      wake=reminder>now?reminder:Math.min(target,now+resetPollInterval)
+    }
+    this.timer=setTimeout(()=>this.poll(),Math.max(1,Math.min(wake-now,2_147_483_647)))
+    this.timer.unref()
+  }
+
+  private poll() {
+    if (this.controller.signal.aborted) return
+    void this.update({},true).catch(()=>{
+      this.nextPoll=Date.now()+resetPollInterval
+      this.schedule(undefined,false)
+    })
+  }
+
   register() {
     this.server.handle(resetsRpc,input=>this.update(input))
-    const poll=async()=>{
-      if ((await this.settings.read()).resetAlerts && !this.controller.signal.aborted) await this.update({},true)
-    }
-    const timer=setInterval(()=>void poll().catch(()=>{}),5*minute)
-    timer.unref()
-    void poll().catch(()=>{})
-    return ()=>{clearInterval(timer);this.controller.abort()}
+    this.registered=true
+    this.poll()
+    return ()=>{clearTimeout(this.timer);this.controller.abort()}
   }
 }

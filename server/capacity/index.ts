@@ -67,7 +67,8 @@ export class History {
 
   async apply(accounts:Account[],identities:Identity[],prices:Record<string,Price>,calibrations?:Record<string,Weekly['calibration']>,includeTrend=false) {
     const now = Date.now()
-    const key = JSON.stringify(identities.map(i => [i.id,...i.credentials.map(c => c.ref)]))
+    const plans = new Map(accounts.map(a=>[a.id,a.plan]))
+    const key = JSON.stringify(identities.map(i => [i.id,plans.get(i.id),...i.credentials.map(c => c.ref)]))
     if (!this.current || this.current.key !== key || now-this.current.at > 30000) {
       const captured = this.collected
       this.collected = {points:[],requests:[]}
@@ -77,7 +78,6 @@ export class History {
       ]).then(async ([results,actual]) => {
         const sources = results.flatMap(r => r.status === 'fulfilled' ? [r.value] : [])
         const batch = withSessionUsage([...sources,captured],actual)
-        const plans = new Map(accounts.map(a=>[a.id,a.plan]))
         for (const p of batch.points) if (p.resetAt>now) p.plan ??= plans.get(p.id)
         let base:Evidence
         try { base=deduplicate([checkpoint(batch,now)]) }

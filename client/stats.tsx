@@ -690,12 +690,12 @@ function AccountStrip({dashboard,selected,pending,choose,width}:{
   dashboard?:Dashboard;selected?:string;pending?:string;choose:(id?:string)=>void;width:number
 }) {
   const {c,base,small,tiny}=useTheme()
-  const {t}=useInsights()
+  const {t,planName}=useInsights()
   const accounts=dashboard?.accounts??[]
   const options=[
     {id:'all',label:t('scope.accounts'),icon:'Users',plan:undefined},
     ...accounts.map(account=>({
-      id:account.id,label:accountName(account,accounts),icon:'UserRound',plan:account.plan,
+      id:account.id,label:accountName(account,accounts),icon:'UserRound',plan:planName(account.plan),
     })),
     {id:'unknown',label:t('scope.unknown'),icon:'CircleHelp',plan:undefined},
   ]

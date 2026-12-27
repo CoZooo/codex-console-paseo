@@ -2,6 +2,7 @@ import { Transform } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { Evidence } from './types.ts'
+import { quotaWindows } from '../../shared/quota.ts'
 
 export function sampleResponse(id:string,startedAt:number,headers:IncomingHttpHeaders,record:(data:Evidence)=>void,onLimit?:()=>void) {
   const points = ['primary','secondary'].flatMap(window=>{
@@ -23,14 +24,16 @@ export function sampleResponse(id:string,startedAt:number,headers:IncomingHttpHe
       if (event.type==='codex.rate_limits') {
         if (event.limit_id && event.limit_id!=='codex') return
         const at=Date.now()
-        const points=[event.rate_limits?.primary,event.rate_limits?.secondary].flatMap(w=>{
+        const rawPlan=event.rate_limits?.plan_type??event.plan_type
+        const plan=typeof rawPlan==='string' && /^[a-z0-9_-]{1,48}$/i.test(rawPlan)?rawPlan.toLowerCase():undefined
+        const points=quotaWindows(plan,[event.rate_limits?.primary,event.rate_limits?.secondary].flatMap(w=>{
           const minutes=w?.window_minutes
           const used=w?.used_percent
           const resetAt=w?.resets_at*1000
           if (![300,10080].includes(minutes)||typeof used!=='number'||!(used>=0&&used<=100)||
               !Number.isSafeInteger(resetAt)||resetAt<=at||resetAt-at>minutes*60000+5000) return []
-          return [{id,at,minutes,used,resetAt}]
-        })
+          return [{id,at,minutes,used,resetAt,...(plan?{plan}:{})}]
+        }))
         if(points.length)record({points,requests:[]})
         return
       }

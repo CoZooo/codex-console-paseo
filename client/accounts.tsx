@@ -127,7 +127,7 @@ function AccountOptions({ account, data, actions }: CardProps) {
 
 function AccountCard(props: CardProps) {
   const { t } = useTranslation(accountMessages);
-  const { sources, statuses, stamp } = useFormat();
+  const { sources, statuses, stamp, planName } = useFormat();
   const { account, data, actions, now } = props;
   const { c, small, tiny, base } = useTheme();
   const [open, setOpen] = useState(false);
@@ -158,7 +158,7 @@ function AccountCard(props: CardProps) {
       </View>
       <View style={ui.wrap}>
         <Badge label={statuses[account.status]} color={tone} />
-        {key || account.plan ? <Badge label={key ? t("account.apiKey") : account.plan!} icon={key ? "KeyRound" : "Sparkles"} /> : null}
+        {key || account.plan ? <Badge label={key ? t("account.apiKey") : planName(account.plan)!} icon={key ? "KeyRound" : "Sparkles"} /> : null}
         {open && account.sourceStatus?.length ? null : account.sources.map(source => {
           const state = account.sourceStatus?.find(item => item.source === source)?.status;
           const problem = state && state !== "ready" && state !== account.status;
@@ -366,7 +366,7 @@ export function Routing({ host, openAccounts, showUsage }: { host: string; openA
 
 export function Accounts({ host, width, compact, showUsage }: { host: string; width: number; compact: boolean; showUsage:(id:string)=>void }) {
   const { t } = useTranslation(accountMessages);
-  const { sources } = useFormat();
+  const { sources, planName } = useFormat();
   const { c, small, base } = useTheme();
   const query = useDashboard(host, undefined, 30_000);
   const actions = useActions(host);
@@ -379,7 +379,7 @@ export function Accounts({ host, width, compact, showUsage }: { host: string; wi
     <Button label={t("action.retry")} onPress={() => void query.refetch()} />
   </View>;
   const needle = search.trim().toLowerCase();
-  const matches = data.accounts.filter(a => [a.label, a.note, a.email, a.workspace, a.plan].some(value => value?.toLowerCase().includes(needle)));
+  const matches = data.accounts.filter(a => [a.label, a.note, a.email, a.workspace, a.plan, planName(a.plan)].some(value => value?.toLowerCase().includes(needle)));
   const accounts = matches.filter(a => matchesSource(a, source)).sort((a,b) => (a.priority ?? Infinity) - (b.priority ?? Infinity));
   const count = data.accounts.filter(a => a.status === "ready").length;
   const available = t("console.available", { ready: count, total: data.accounts.length });

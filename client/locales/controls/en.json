@@ -6,7 +6,7 @@
   "sidebar": {
     "short": "Console",
     "open": "Open Codex Console",
-    "summary": "{{name}} remaining: {{five}} for 5 hours, {{week}} for 7 days",
+    "summary": "{{name}} remaining: {{limits}}",
     "count": "Signed in to {{active}} of {{total}} accounts",
     "ratio": "{{active}}/{{total}}",
     "five": "5H",

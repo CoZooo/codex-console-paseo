@@ -8,7 +8,7 @@ Use Paseo 0.22.4 or later with the Codex provider. Sign in through Codex, Codex+
 
 On a phone, connect to the same host and tap **Codex Console** at the top of the sidebar. You can also enter `/codex-console` in a session, even when the sidebar quota display is hidden.
 
-In **Accounts**, filter by sign-in source and choose **Show in sidebar** to display an account’s five-hour and weekly limits. This does not switch the account used by your sessions. If a subscription is missing, check that the app saved your ChatGPT sign-in to a local file. An API key or a sign-in stored only in Keychain does not provide subscription limits.
+In **Accounts**, filter by sign-in source and choose **Show in sidebar** to see an account’s remaining quota. Pro and Business Premium show the weekly limit only. Plus and Business Standard have both five-hour and weekly limits. Pinning an account does not switch your sessions. If a subscription is missing, check that the app saved your ChatGPT sign-in to a local file. An API key or a sign-in stored only in Keychain does not provide subscription limits.
 
 You can view local usage without a proxy. Live quota checks and choosing a subscription for a session require a manual HTTPS proxy in the host’s macOS network settings. If the proxy is unavailable, those requests stop. Quota refresh is manual by default. In **Settings**, you can refresh the sidebar account or all subscriptions every 15 minutes.
 
@@ -40,6 +40,6 @@ The plugin reads sign-in files, gateway settings and logs, Codex session history
 
 Quota checks send your access token and workspace ID to ChatGPT. Sessions using a selected subscription send prompts, attachments and tool results to OpenAI through the system proxy. Other sessions use the provider configured in Codex.
 
-While the tracker is open or alerts are enabled, the host checks [codex-resets.com](https://codex-resets.com/) and [codex-reset.com](https://codex-reset.com/) through the macOS system HTTPS proxy. Checks run every five minutes. Neither site receives your account details, prompts or usage.
+The host checks [codex-resets.com](https://codex-resets.com/) and [codex-reset.com](https://codex-reset.com/) every 15 minutes through the macOS system HTTPS proxy, even with alerts off. When a reset is scheduled, automatic checks pause until the announced time. You can still refresh manually. Neither site receives your account details, prompts or usage.
 
 When you open **Model radar**, the host reads public results from [Codex Radar](https://codexradar.com/) and speed-api.codexradar.com through the same proxy. Your search terms, sign-in details and usage stay on your devices.

@@ -1,6 +1,7 @@
 import { segments } from './intervals.ts'
 import { estimate as priceFor, pricingKey, validModel } from '../../shared/pricing.ts'
 import type { Account, CapacityReading, Price, Weekly } from '../../shared/types.ts'
+import { acceptsWindow, quotaWindows } from '../../shared/quota.ts'
 import type { Evidence, Point, Usage } from './types.ts'
 
 const WEEK = 7 * 86_400_000
@@ -24,7 +25,7 @@ function uniqueRequests(rows: Iterable<Usage>) {
 }
 
 function valid(point: Point) {
-  return !!point.id && (point.minutes === 300 || point.minutes === 10080)
+  return !!point.id && (point.minutes === 10080 || point.minutes === 300) && acceptsWindow(point.plan,point.minutes)
     && point.used >= 0 && point.used <= 100 && Number.isFinite(point.used)
     && point.at < point.resetAt && point.at >= point.resetAt - point.minutes * 60_000 - RESET_SKEW
 }
@@ -233,8 +234,14 @@ export function enrich(accounts: Account[], history: Evidence, prices: Record<st
       const point = { ...w, resetAt: w.resetAt, id: account.id, at: account.updatedAt, plan: account.plan }
       if (valid(point)) points.push(point)
     }
-    const live = points.filter(p => p.resetAt > now).sort((a, b) => a.at - b.at)
-    const latest = live.findLast(p => p.minutes === 10080)
+    const recent = points.filter(p => p.resetAt > now).sort((a, b) => a.at - b.at)
+    // 完整配额快照缺少的窗口，不能用更早的会话记录补回。
+    const reported = new Set(account.windows.map(w=>w.minutes))
+    const eligible = recent.filter(p=>
+      !account.updatedAt || !reported.size || reported.has(p.minutes) || p.at>account.updatedAt)
+    const latest = eligible.findLast(p=>p.minutes===10080)
+    account.plan ??= latest?.plan
+    const live = quotaWindows(account.plan,eligible)
     if (latest) {
       const rows = history.requests.filter(r => r.id === account.id && r.at >= now - LOOKBACK - WEEK && r.at <= now)
       const point = { ...latest, plan: latest.plan ?? account.plan }
@@ -250,7 +257,7 @@ export function enrich(accounts: Account[], history: Evidence, prices: Record<st
       }
       account.weekly = week
     } else account.weekly = undefined
-    const windows = new Map(account.windows.filter(w => !w.resetAt || w.resetAt > now).map(w => [w.minutes, w]))
+    const windows = new Map(quotaWindows(account.plan,account.windows).filter(w => !w.resetAt || w.resetAt > now).map(w => [w.minutes, w]))
     for (const {minutes,used,resetAt} of live) windows.set(minutes,{minutes,used,resetAt})
     account.windows = [...windows.values()].sort((a,b) => a.minutes - b.minutes)
     if (live.length) account.updatedAt = live.at(-1)?.at

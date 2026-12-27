@@ -3,10 +3,10 @@ import { Icon, ScrollView } from '@getpaseo/plugin/client/ui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
-import { resetAdvice, resetsRpc, type ResetSnapshot } from '../shared/resets.ts'
+import { resetAdvice, resetPollInterval, resetsRpc, type ResetSnapshot } from '../shared/resets.ts'
 import { PageVisible, useActions, useDashboard } from './data.ts'
 import { accountName, useFormat } from './format.ts'
-import { quotaMeter } from './pace.ts'
+import { quotaMeters } from './pace.ts'
 import { ResetHistory } from './resetHistory.tsx'
 import { labels, SourceLink } from './resetNote.tsx'
 import { Bar, Button, Notice, ui, useDelayedBusy, useTheme } from './ui.tsx'
@@ -190,7 +190,7 @@ function AccountsAtReset({host,data,now,showUsage}:{host:string;data:ResetSnapsh
     {actions.error?<Notice warning>{actions.error}</Notice>:null}
     {accounts.map(account=>{
       const advice=resetAdvice(account,data.hint,now)
-      const meters=([300,10080] as const).map(minutes=>quotaMeter(account,minutes,now,data.hint)).filter(m=>m.value!==null)
+      const meters=quotaMeters(account,now,data.hint)
       return <View key={account.id} style={{gap:4,borderTopWidth:1,paddingTop:8,borderColor:c.border}}>
         <View style={{...ui.wrap,columnGap:14}}>
           <View style={{flexGrow:1,flexBasis:130,minWidth:0,gap:3}}>
@@ -229,8 +229,12 @@ export function Resets({host,width,showUsage}:{host:string;width:number;showUsag
   const rpc=useRpc(resetsRpc)
   const cache=useQueryClient()
   const key=['codex-console',host,'resets']
-  const query=useQuery({queryKey:key,queryFn:()=>rpc({}),enabled:visible,staleTime:60_000,
-    refetchInterval:visible?300_000:false,retry:false})
+  const query=useQuery({queryKey:key,queryFn:()=>rpc({}),enabled:visible,staleTime:60_000,retry:false,
+    refetchInterval:({state})=>{
+      if (!visible) return false
+      const remaining=(state.data?.hint?.target??0)-Date.now()
+      return remaining>0?Math.min(remaining,2_147_483_647):resetPollInterval
+    }})
   const update=useMutation({mutationFn:rpc,onSuccess:data=>cache.setQueryData(key,data)})
   const data=query.data
   useEffect(()=>{

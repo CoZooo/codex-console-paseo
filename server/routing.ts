@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { discover, groupAccounts } from './accounts/index.ts'
 import { lookup, type Reading } from './quota.ts'
 import type { Account, Credential, Identity, QuotaWindow, Dashboard } from '../shared/types.ts'
+import { quotaWindows } from '../shared/quota.ts'
 import type { Settings } from './preferences.ts'
 import type { History } from './capacity/index.ts'
 
@@ -23,10 +24,10 @@ export function shownAccount(accounts:Account[], displayId:string|null) {
 
 export function rank(accounts: Account[], preferred?: string, strategy:Dashboard['strategy']='balance', threshold=0) {
   const floor = (a: Account) => {
-    const windows = a.windows.filter(live)
+    const windows = quotaWindows(a.plan,a.windows).filter(live)
     return windows.length ? Math.min(...windows.map(w => 100 - w.used)) : -1
   }
-  const reset = (a:Account) => Math.min(...a.windows.filter(live).map(w=>w.resetAt ?? Infinity))
+  const reset = (a:Account) => Math.min(...quotaWindows(a.plan,a.windows).filter(live).map(w=>w.resetAt ?? Infinity))
   const priority = (a:Account,b:Account) => (a.priority ?? Infinity)-(b.priority ?? Infinity)
   const sorted = accounts.filter(a => a.kind === 'chatgpt' && a.status === 'ready' && !a.excluded && floor(a)!==0)
     .sort((a,b) => (strategy === 'priority' ? priority(a,b) : strategy === 'reset' ? reset(a)-reset(b) : 0)
@@ -91,19 +92,23 @@ export class Directory {
     const info = this.readings.get(id)
     const email = credentials.find(c => c.email)?.email
     const cache = credentials.filter(c => c.windows?.length).sort((a,b)=>(b.quotaAt ?? 0)-(a.quotaAt ?? 0))[0]
-    const fresh = !!info?.windows.length && (info.updatedAt ?? 0) >= (cache?.quotaAt ?? 0)
-    const windows = ((fresh ? info.windows : cache?.windows) ?? []).filter(live)
+    const newer = !!info?.windows.length && (info.updatedAt ?? 0) >= (cache?.quotaAt ?? 0)
+    const plan = (newer ? info.plan : cache?.plan) ?? info?.plan ?? first.plan ?? credentials.find(c=>c.plan)?.plan
+    const direct = quotaWindows(plan,info?.windows ?? []).filter(live)
+    const cached = quotaWindows(plan,cache?.windows ?? []).filter(live)
+    const fresh = direct.length>0 && (newer || !cached.length)
+    const windows = fresh ? direct : cached
     const limited = (info?.blockedUntil ?? 0) > Date.now() || windows.some(w => w.used >= 100)
     const status = credentials.every(c => c.disabled) ? 'disabled'
       : !candidate ? (credentials.some(c => c.accessToken) ? 'expired' : 'unavailable')
       : limited ? 'limited' : 'ready'
     const workspace = credentials.find(c => c.kind === 'chatgpt' && c.label && c.label !== email)?.label
     return {
-      id, email, excluded: this.excluded.has(id), kind: first.kind, plan: info?.plan ?? credentials.find(c => c.plan)?.plan,
+      id, email, excluded: this.excluded.has(id), kind: first.kind, plan,
       label: email ?? first.label ?? ('Codex · ' + id.slice(0,6)),
       workspace: first.kind === 'chatgpt' ? workspace ?? first.workspaceId?.slice(-8) : undefined,
       sources: [...new Set(credentials.map(c => c.source))],
-      windows, status, updatedAt: fresh ? info?.updatedAt : cache?.quotaAt,
+      windows, status, updatedAt: fresh ? info?.updatedAt : cached.length ? cache?.quotaAt : undefined,
       note:this.prefs?.notes[id],
       cooldownUntil:info?.blockedUntil && info.blockedUntil>Date.now() ? info.blockedUntil : undefined,
       sourceStatus:[...new Set(credentials.map(c=>c.source))].map(source=>{

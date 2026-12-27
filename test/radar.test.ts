@@ -53,8 +53,12 @@ test('community prices only include matching OpenAI windows and latest reports, 
   const data=parseRadar('quotas',{contract:'deng-quota-estimates/1',enabled:true,asOf:at,minimumDevices:3,groups:[
     {...row,plan:'team',sampleCount:1},{...row,vendor:'other'},{...row,window:{...row.window,name:'trial'}},
     {...row,updatedAt:'2026-04-01T01:00:00Z',capMicroUsd:33_000_000},row,
+    ...['plus','team','prolite','pro','promax','self_serve_business_prolite'].map(plan=>({...row,plan,window:{kind:'fiveHour',minutes:300,name:null}})),
+    {...row,plan:'promax'},
   ]})
-  assert.deepEqual(data.quotas?.rows.map(r=>[r.plan,r.median]),[['team',null],['plus',54]])
+  assert.deepEqual(data.quotas?.rows.map(r=>[r.plan,r.minutes,r.median]),[
+    ['team',10080,null],['plus',10080,54],['plus',300,54],['team',300,54],['promax',10080,54],
+  ])
   assert.throws(()=>parseRadar('history',{method:'median',rows:[]}))
   assert.throws(()=>parseRadar('daily',{ok:true,window_hours:168,since:at,until:at,models:[]}))
 })
