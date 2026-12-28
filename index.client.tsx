@@ -49,7 +49,7 @@ function Navigation({tab,select,compact,radar}:{tab:Tab;select:(tab:Tab)=>void;c
     {[items.slice(0,split),items.slice(split)].map(group=><View key={group[0][0]} style={{...ui.row,alignItems:"stretch",gap:5}}>
       {group.map(([id,,label])=>{
         const selected=id===tab
-        const name=id==="fingerprint"?"compactFingerprint":id==="radar"?"compactRadar":id==="resets"?"compactResets":label
+        const name=id==="radar"?"compactRadar":id==="resets"?"compactResets":label
         return <Pressable key={id} accessibilityRole="button" accessibilityLabel={t(label)}
           accessibilityState={{selected}} onPress={()=>select(id)}
           style={({pressed})=>({...ui.grow,alignItems:"center",justifyContent:"center",minHeight:40,
