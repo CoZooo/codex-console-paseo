@@ -76,8 +76,7 @@ export async function readTelemetry(roots: string[], input: TelemetryInput,
   let context: Telemetry['context']
   let categories: Telemetry['categories']
   let requests = 0
-  let lastCompactionAt = 0
-  let lastCompactionCall: number | undefined
+  let lastCompaction: Telemetry['lastCompaction']
   for (const { session, rollout, buckets } of entries) {
     if (input.threadId && input.threadId !== session.threadId) continue
     const selected = buckets.filter(matches)
@@ -106,7 +105,8 @@ export async function readTelemetry(roots: string[], input: TelemetryInput,
       }
     }
     const marked = new Set<string>()
-    const canonical = new Set(rollout.compactions.filter(c => c.canonical).map(c => c.turn))
+    let last: {order: number; turn?: Turn} | undefined
+    const canonical = new Set(rollout.compactions.filter(c => c.canonical && c.turn).map(c => c.turn))
     for (const item of rollout.compactions) {
       if (!inRange(item.at) || (!item.canonical && canonical.has(item.turn))) continue
       if (item.responseId) {
@@ -115,7 +115,7 @@ export async function readTelemetry(roots: string[], input: TelemetryInput,
         marked.add(item.responseId)
       } else if (filtered && (!item.turn || !eligible(item.turn))) continue
       compactions++
-      lastCompactionAt = Math.max(lastCompactionAt, item.at)
+      last = item
       if (!item.responseId && item.turn?.model && eligible(item.turn)) group(item.turn.model).compactions++
     }
     for (const b of selected) {
@@ -130,8 +130,11 @@ export async function readTelemetry(roots: string[], input: TelemetryInput,
       const m = group(b.model)
       if (sample.compacted) {
         m.compactions++
-        lastCompactionAt = Math.max(lastCompactionAt, sample.at)
-        if (!id || !marked.has(id)) compactions++
+        // 同一压缩的用量明细可能稍后才写入，不能让它把计数起点推到正常调用之后。
+        if (!id || !marked.has(id)) {
+          if (!last || b.order > last.order) last = b
+          compactions++
+        }
       }
       if (sample.success != null) {
         m.traced++
@@ -150,21 +153,31 @@ export async function readTelemetry(roots: string[], input: TelemetryInput,
         m.generation += sample.generationMs
       }
     }
-    if (input.threadId && lastCompactionAt && !filtered && !input.range && input.days == null) {
-      const count = selected.filter((b, i) => !b.estimated && !detail[i].compacted && b.updatedAt < lastCompactionAt).length
-      if (count) lastCompactionCall = count
+    if (input.threadId && last && !filtered && !input.range && input.days == null) {
+      const {order, turn} = last
+      const calls = selected.filter((b, i) => b.order > order && !b.estimated && !detail[i].compacted).length
+      const later = new Set(rollout.turns.filter(t => t.order > order && t.id !== turn?.id).map(t => t.id))
+      lastCompaction = turn || later.size ? {calls, turns: later.size} : {calls}
     }
   }
   const audit = detail.slice().reverse().sort((a, b) => b.at - a.at)
+  // 仅将测速样本按完整线路分开，本次会话的 Token 和账单仍用全部请求。
+  const samples=input.route?audit.filter(s=>s.model===input.route):audit
+  const totals=input.threadId && detail.length ? conversationSummary(detail, requests) : undefined
+  if (totals && input.route) {
+    const route=conversationSummary(samples,samples.length)
+    Object.assign(totals,{speed:route.speed,peak:route.peak,firstToken:route.firstToken,
+      samples:route.samples,visibleOnly:route.visibleOnly})
+  }
   const offset = input.offset ?? 0
   return {
-    context, categories, compactions, lastCompactionCall,
-    summary: input.threadId && detail.length ? conversationSummary(detail, requests) : undefined,
+    context, categories, compactions, lastCompaction,
+    summary: totals,
     models: [...models.values()].map(({ latency, timed, turnLatency, timedTurns, output, generation, ...m }) => ({
       ...m, firstToken: timed ? latency / timed : undefined, turnFirstToken: timedTurns ? turnLatency / timedTurns : undefined,
       speed: generation ? output * 1000 / generation : undefined,
     })),
-    recent: audit.slice(0, 24).reverse(),
+    recent: samples.slice(0, 24).reverse(),
     audit: input.offset === undefined ? [] : audit.slice(offset, offset + 20),
   }
 }

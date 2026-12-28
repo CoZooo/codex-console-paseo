@@ -1,5 +1,10 @@
 import type { UsageReport, UsageSourceRegistration } from '@getpaseo/plugin/server'
 import { z } from 'zod'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { open } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { rows, object } from './accounts/auth.ts'
 import type { Account, Identity } from '../shared/types.ts'
 import { quotaWindows } from '../shared/quota.ts'
 import { message, planName } from './messages.ts'
@@ -26,26 +31,69 @@ export function usageReport(account:Account|undefined,now=Date.now()):UsageRepor
   }
 }
 
-export function sessionAccount(model:string|undefined,identities:Identity[],displayId:string|null) {
-  // 宿主没有提供会话 ID。指定展示的账号只控制可见性，不参与请求路由或用量归属。
-  if (displayId) return displayId
-  const route=model?.includes('/') ? model.split('/')[0] : undefined
-  const matches=identities.filter(i=>i.credentials.some(c=>c.kind==='chatgpt' && !c.disabled &&
-    (route ? c.gatewayIds?.includes(route) : true)))
-  return matches.length===1 ? matches[0].id : undefined
+type LastCall={model:string;id:string}
+
+export function sessionAccount(model:string|undefined,identities:Identity[],last?:LastCall) {
+  const selected=model?.trim()
+  const logins=identities.flatMap(i=>i.credentials.filter(c=>c.kind==='chatgpt' && !c.disabled).map(c=>({id:i.id,c})))
+  const latest=selected && last?.model===selected && logins.some(l=>l.id===last.id) ? last.id : undefined
+  const unique=(ids:string[])=>new Set(ids).size===1 ? ids[0] : undefined
+  if (selected?.includes('/')) {
+    // 价格可按模型尾名合并，额度必须保留完整线路。相同模型可能在多个工作区同时开通。
+    const [route,second]=selected.split('/')
+    if (!route || !second) return
+    const matches=logins.filter(({c})=>c.gatewayIds?.some(key=>key===route ||
+      c.source==='codex-plus' && key.startsWith(route+'~'))).map(l=>l.id)
+    if (matches.length) return unique(matches) ?? (latest && matches.includes(latest)?latest:undefined)
+    if (route==='codex' || selected.startsWith('magpie/codex/')) {
+      const users=logins.filter(l=>l.c.source==='magpie').map(l=>l.id)
+      return unique(users) ?? (latest && users.includes(latest)?latest:undefined)
+    }
+    return latest
+  }
+  if (latest) return latest
+  if (logins.some(l=>l.c.source!=='codex')) return
+  return unique(logins.filter(l=>l.c.current).map(l=>l.id))
+}
+
+export async function modelWindow(model:string,root=process.env.CODEX_HOME||join(homedir(),'.codex')) {
+  const file=await open(model.includes('/')?join(root,'model-catalogs','codex-plus-gateway.json'):join(root,'models_cache.json'),
+    constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK).catch(()=>undefined)
+  if (!file) return
+  try {
+    const stat=await file.stat()
+    if (!stat.isFile() || stat.size>16*1024*1024) return
+    const matches=rows(object(JSON.parse(await file.readFile('utf8'))).models).filter(m=>m.slug===model)
+    if (matches.length!==1) return
+    const {context_window:size,effective_context_window_percent:effective=100}=matches[0]
+    if (typeof size==='number' && Number.isSafeInteger(size) && size>0 &&
+        typeof effective==='number' && effective>0 && effective<=100) return Math.floor(size*effective/100)||undefined
+  } catch { return }
+  finally {await file.close()}
 }
 
 export function usageSource(directory:Directory,settings:Preferences,refresh:(id:string)=>Promise<void>):UsageSourceRegistration {
   return {
-    id:'codex-console', label:'Codex Console', provider:'codex', providers:['codex'], input,
+    id:'codex-console', label:'Codex Console', provider:'codex', providers:['codex'],locatorEnvKeys:['CODEX_HOME'], input,
     refresh:'automatic', cacheTtlMs:60_000,
     async discover(scope) {
-      if (scope.kind==='session' && scope.provider!=='codex') return []
-      const prefs=await settings.read()
-      directory.configure(prefs)
-      const {accounts,identities}=await directory.snapshot()
-      const selected=scope.kind==='session' ? sessionAccount(scope.model,identities,prefs.displayId) : undefined
-      return accounts.filter(a=>a.kind==='chatgpt' && (scope.kind==='global'||a.id===selected)).map(a=>({
+      let visible:Account[]
+      if (scope.kind==='session') {
+        if (scope.provider!=='codex' || !scope.model || scope.env.CODEX_HOME &&
+            scope.env.CODEX_HOME!==(process.env.CODEX_HOME||join(homedir(),'.codex'))) return []
+        const snapshot=directory.observedSessions()
+        if (!snapshot) return []
+        const {accounts,identities}=snapshot
+        const selected=sessionAccount(scope.model,identities)
+        if (!selected) return []
+        const native=identities.find(i=>i.id===selected)?.credentials.some(c=>c.source==='codex' && c.current && !c.disabled)
+        if (native && !scope.env.OPENAI_BASE_URL && !scope.env.CODEX_ACCESS_TOKEN && !scope.env.CODEX_API_KEY) return []
+        visible=accounts.filter(a=>a.id===selected)
+      } else {
+        directory.configure(await settings.read())
+        visible=(await directory.snapshot()).accounts
+      }
+      return visible.filter(a=>a.kind==='chatgpt').map(a=>({
         key:a.id,label:a.note || a.label,provider:'codex',harness:'Codex',input:{id:a.id},report:usageReport(a),
       }))
     },

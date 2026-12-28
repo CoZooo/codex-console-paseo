@@ -4,15 +4,15 @@ import { ContextProfile } from './context.ts'
 type Counts = Pick<SessionStat, 'input' | 'cached' | 'output' | 'reasoning'>
 export type WeeklyReading = { at:number; resetAt:number; used:number; plan?:string }
 export type Bucket = Counts & {
-  day: string; model: string; provider?: string; updatedAt: number; estimated: boolean
+  day: string; model: string; provider?: string; updatedAt: number; estimated: boolean; order: number
   responseId?: string; conflict?: boolean; weekly?: WeeklyReading; plan?: string
   turn?: Turn
 }
 export type Turn = {
-  id: string; ended?: number; success?: boolean; duration?: number; ttft?: number
+  id: string; order: number; ended?: number; success?: boolean; duration?: number; ttft?: number
   model?: string; provider?: string; records: number; mixed?: boolean
 }
-export type Compaction = { at: number; responseId?: string; turn?: Turn; canonical: boolean }
+export type Compaction = { at: number; order: number; responseId?: string; turn?: Turn; canonical: boolean }
 type Fields = Record<string, unknown>
 
 export const zero = (): Counts => ({ input: 0, cached: 0, output: 0, reasoning: 0 })
@@ -81,6 +81,8 @@ export class Rollout {
   private previous = zero()
   private lastResponse?: Bucket
   private start = 0
+  // 压缩、下一轮开始和用量记录可能落在同一毫秒，按会话中的先后顺序区分。
+  private order = 0
   private turnOutput = 0
   private hasRecords = false
   private responses = new Map<string, Bucket>()
@@ -100,7 +102,7 @@ export class Rollout {
     const list = estimated ? this.snapshots : this.records
     const bucket: Bucket = {
       ...amount, cached: Math.min(amount.input, amount.cached), reasoning: Math.min(amount.output, amount.reasoning),
-      day: localDay(time), model, provider, updatedAt: time, estimated, turn: this.turn,
+      day: localDay(time), model, provider, updatedAt: time, estimated, turn: this.turn, order: ++this.order,
     }
     list.push(bucket)
     return bucket
@@ -226,9 +228,14 @@ export class Rollout {
 
   private compact(at: number, record?: Fields) {
     const prior = this.compactions.at(-1)
-    if (!record && prior && prior.turn === this.turn && at >= prior.at && at - prior.at <= 5000) return
+    if (prior && prior.turn === this.turn && at >= prior.at && at - prior.at <= 5000) {
+      if (!record) return
+      if (!prior.canonical) this.compactions.pop()
+    }
+    const id = record?.compaction_response_id
     this.compactions.push({
-      at, responseId: identifier(record?.compaction_response_id), turn: this.turn, canonical: !!record,
+      at, order: ++this.order, turn: this.turn, canonical: !!record,
+      responseId: typeof id === 'string' && /^[\w.:-]{1,256}$/.test(id) ? id : undefined,
     })
     this.profile.compact(record ?? {})
     this.categories = undefined
@@ -296,7 +303,7 @@ export class Rollout {
           this.finishTurn(time)
           this.start = time
           if (identifier(p.turn_id)) {
-            this.turn = { id: p.turn_id as string, provider: session.provider, records: 0 }
+            this.turn = { id: p.turn_id as string, order: ++this.order, provider: session.provider, records: 0 }
             this.turns.push(this.turn)
           }
           if (count(p.model_context_window)) session.contextSize = count(p.model_context_window)

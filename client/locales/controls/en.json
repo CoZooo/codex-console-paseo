@@ -92,7 +92,7 @@
     "context": "Context",
     "contextLabel": "Context {{amount}}",
     "size": "{{used}} / {{capacity}}",
-    "rate": "{{value}} tok/s",
+    "rate": "{{value}} tps",
     "average": "Last turn: {{rate}}",
     "averageHint": "Last turn’s output per second, including time spent waiting for tools.",
     "children": "Subagents · {{n}}",

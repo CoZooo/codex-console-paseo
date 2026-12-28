@@ -69,10 +69,13 @@ const output = z.object({
   nativeContext:z.boolean().optional(),
   nativeUsed:z.number().int().nonnegative().optional(),
   nativeSize:z.number().int().positive().optional(),
-  lastAccountId:id.optional(),
+  sessionAccountId:id.optional(),sessionModel:id.optional(),
+  modelWindow:z.number().int().positive().optional(),
 })
 const counts = {input: z.number(), cached: z.number(), output: z.number(), reasoning: z.number()}
-export const dashboardRpc = defineRpc({name: 'console.dashboard', input: target.extend({includeTrend:z.boolean().optional()}), output})
+export const dashboardRpc = defineRpc({name: 'console.dashboard', input: target.extend({
+  includeTrend:z.boolean().optional(),model:id.optional(),
+}), output})
 export const refreshRpc = defineRpc({name: 'console.refresh', input: target.extend({id: id.optional()}), output})
 export const selectRpc = defineRpc({name: 'console.select', input: target.extend({id: id.nullable()}), output})
 export const enableRpc = defineRpc({name: 'console.enable', input: z.object({enabled:z.boolean()}), output})

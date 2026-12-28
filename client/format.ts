@@ -2,7 +2,7 @@ import { useTranslation } from '@getpaseo/plugin/client'
 import { messages } from './messages.ts'
 import type { Account } from '../shared/types.ts'
 import { planLabel } from '../shared/quota.ts'
-import { remaining } from './pace.ts'
+import { quotaMeters, remaining } from './pace.ts'
 export { remaining } from './pace.ts'
 
 export function providerName(id?: string) {
@@ -48,6 +48,10 @@ export function useFormat() {
     return t(compact?'m':'minutes',{n:minutes})
   }
   const percent = (value:number) => value>0 && value<1 ? '<1%' : Math.floor(value)+'%'
+  function quotaPercent(account: Account, now: number) {
+    const values = quotaMeters(account, now).flatMap(m => m.value == null ? [] : [m.value])
+    return values.length ? percent(Math.min(...values)) : undefined
+  }
   const tokens = (n:number) => n.toLocaleString(locale,{notation:'compact',maximumFractionDigits:1})
   function shortQuota(account:Account|undefined,now:number) {
     if (!account) return ''
@@ -56,5 +60,5 @@ export function useFormat() {
       return duration(period.minutes,true)+' '+(value===null?'—':percent(value))
     }).join(' · ')
   }
-  return {duration,stamp,statuses,resetLabel,sources,percent,tokens,shortQuota,modelName,planName}
+  return {duration,stamp,statuses,resetLabel,sources,percent,quotaPercent,tokens,shortQuota,modelName,planName}
 }

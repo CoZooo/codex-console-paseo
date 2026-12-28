@@ -77,8 +77,9 @@ function Gauge({ meter, compact = false }: { meter: Meter; compact?: boolean }) 
   </View>;
 }
 
-export function QuotaRow({ account, data, actions, now, openUsage }: {
+export function QuotaRow({ account, data, actions, now, openUsage, session = false }: {
   account: Account; data: Dashboard; actions: ReturnType<typeof useActions>; now: number; openUsage: () => void;
+  session?: boolean;
 }) {
   const { c } = useTheme();
   const { t } = useControls();
@@ -86,9 +87,9 @@ export function QuotaRow({ account, data, actions, now, openUsage }: {
   const paceHint = t("sidebar.paceHint");
   const [hint, setHint] = useState(false);
   const name = accountName(account, data.accounts);
-  const single = data.accounts.length === 1;
+  const single = session || data.accounts.length === 1;
   const fixed = data.displayId === account.id;
-  const shown = displayed(data) === account;
+  const shown = !session && displayed(data) === account;
   const saving = actions.action?.type === "display" && actions.action.id === account.id;
   const available = account.status === "ready" || account.status === "limited";
   const subscription = account.kind === "chatgpt";
@@ -107,14 +108,14 @@ export function QuotaRow({ account, data, actions, now, openUsage }: {
         backgroundColor: account.status === "ready" ? c.statusSuccess : account.status === "disabled" ? c.foregroundMuted : c.statusWarning,
       }} />
       <Text style={{ color: c.foreground, fontWeight: "600", fontSize: 13, flexShrink: 1 }}
-        accessibilityLabel={name} numberOfLines={1} ellipsizeMode="middle">{name}</Text>
+        accessibilityLabel={name} selectable={session} numberOfLines={session ? undefined : 1} ellipsizeMode="middle">{name}</Text>
       {details ? <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12, flexShrink: 2 }}>{details}</Text> : null}
       {hasPace ? <Pressable accessibilityRole="button" accessibilityLabel={paceHint} accessibilityState={{ expanded: hint }}
         hitSlop={5} onPress={() => setHint(!hint)}>
         <Icon name="Info" size={12} color={hint ? c.accent : c.foregroundMuted} />
       </Pressable> : null}
       <View style={{ flexGrow: 1 }} />
-      {fixed || canDisplay ?
+      {!session && (fixed || canDisplay) ?
         <Pressable accessibilityRole="button" accessibilityLabel={t("sidebar.showAccount", { name })}
           accessibilityState={{ selected: fixed, busy: saving, disabled: fixed || actions.pending }}
           disabled={fixed || actions.pending}
@@ -129,6 +130,8 @@ export function QuotaRow({ account, data, actions, now, openUsage }: {
             </Text>}
         </Pressable> : null}
     </View>
+    {session && account.email && !name.includes(account.email) ?
+      <Text selectable style={{ ...caption, color:c.foregroundMuted }}>{account.email}</Text> : null}
     {canDisplay && periods.length ? <View style={{ flexDirection: "row", gap: 12 }}>
       {periods.map(meter => <Gauge key={meter.minutes} meter={meter} />)}
     </View> : null}

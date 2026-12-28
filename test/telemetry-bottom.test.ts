@@ -47,7 +47,7 @@ test('conversation timing is weighted across the full session, independent of th
   assert.equal(summary.samples, 2)
   assert.equal(result.recent.slice(-20)[0].at, now + 10000)
   assert.equal(result.compactions, 2)
-  assert.equal(result.lastCompactionCall, 18)
+  assert.deepEqual(result.lastCompaction, { calls: 10 })
 })
 
 test('context estimates stay local, sum to the observed total and restart after compaction', async t => {
@@ -126,5 +126,61 @@ test('turn completion refreshes both timing and usage; secondary compaction noti
   assert.equal(result.summary?.speed, 100)
   assert.equal(result.context, undefined)
   assert.equal(result.compactions, 1)
-  assert.equal(result.lastCompactionCall, 1)
+  assert.deepEqual(result.lastCompaction, { calls: 1 })
+})
+
+test('changing routes for the same model changes speed and recent samples without splitting the session bill', async()=>{
+  const {root,file}=await fixture()
+  await writeFile(file,call('a',1000)+call('b',2000).replace('relay/example','second/example'))
+  const timings=new Map([['a',{success:true,output:100,duration:2000,ttft:1000}],
+    ['b',{success:true,output:100,duration:1400,ttft:1000}]])
+  for (const [route,speed] of [['relay/example',100],['second/example',250],['third/example',undefined]] as const) {
+    const result=await readTelemetry([root],{threadId:'thread',route},timings)
+    assert.equal(result.summary?.speed,speed)
+    assert.equal(result.summary?.requests,2)
+    assert.equal(result.summary?.input,2000)
+    assert.deepEqual(result.recent.map(r=>r.model),speed?[route]:[])
+  }
+})
+
+test('last compaction counts new turns once and excludes the compaction request even with a shared timestamp', async () => {
+  const { file, read, root } = await fixture()
+  const begin = (turn_id: string) => row('event_msg', { type:'task_started', turn_id }, 1000)
+  const record = (turn_id: string, response_id: string) => row('token_usage_record', {
+    thread_id:'thread', turn_id, response_id, model:'example', usage,
+  }, 1000)
+  await writeFile(file, begin('initial') + record('initial','first') +
+    row('event_msg',{type:'context_compacted'},1000) +
+    row('compacted',{compaction_response_id:'compact:one'},1000) +
+    row('event_msg',{type:'item_completed',item:{type:'ContextCompaction'}},1000) +
+    record('initial','same-turn') + record('initial','compact:one') +
+    Array.from({length:3}, (_,i) => {
+      const id='new'+i
+      return begin(id) + Array.from({length:i===0?3:4},(_,j)=>record(id,id+'-'+j)).join('')
+    }).join(''))
+  const result = await read()
+  assert.equal(result.compactions,1)
+  assert.deepEqual(result.lastCompaction,{calls:12,turns:3})
+  const filtered = await readTelemetry([root], { threadId:'thread', accountId:'unknown' }, new Map())
+  assert.equal(filtered.lastCompaction,undefined)
+})
+
+test('a compaction can be the latest event and subsequent calls in the same turn are not new turns', async () => {
+  const { file, read } = await fixture()
+  await writeFile(file,row('event_msg',{type:'turn_started',turn_id:'current'},1000)
+    + row('compacted',{},1300))
+  assert.deepEqual((await read()).lastCompaction,{calls:0,turns:0})
+  await appendFile(file,row('token_usage_record',{
+    thread_id:'thread',turn_id:'current',response_id:'one',model:'example',usage,
+  },1500))
+  invalidateStats()
+  assert.deepEqual((await read()).lastCompaction,{calls:1,turns:0})
+})
+
+test('gateway-only compactions count subsequent calls without inventing missing turns',async()=>{
+  const { file, read } = await fixture()
+  await writeFile(file,call('before',500)+call('compact',1000)+call('after',1000)+call('second',1010))
+  const result=await read(new Map([['compact',{success:true,compacted:true}]]))
+  assert.deepEqual(result.lastCompaction,{calls:2})
+  assert.equal(result.compactions,1)
 })

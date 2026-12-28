@@ -9,7 +9,9 @@ export function contextUsage(session?: SessionStat, detail?: Telemetry, dashboar
   const snapshot = detail?.context
   const used = session?.contextUsed ?? (snapshot && snapshot.input + snapshot.output) ?? dashboard?.nativeUsed
   if (used == null) return
-  const limit = session?.contextSize || (dashboard?.nativeUsed === used ? dashboard?.nativeSize : undefined)
+  const switched=dashboard?.sessionModel && session?.model && dashboard.sessionModel!==session.model
+  const live=dashboard?.nativeUsed===used ? dashboard?.nativeSize : undefined
+  const limit = switched ? dashboard?.modelWindow : session?.contextSize || live || dashboard?.modelWindow
   const fraction = limit ? used / limit : undefined
   let parts: Part[] = []
   let estimated = false
@@ -50,15 +52,16 @@ export function recentChart(samples: Sample[]) {
   }
 }
 
-export function speedReading(session?: SessionStat, detail?: Telemetry) {
+export function speedReading(session?: SessionStat, detail?: Telemetry, route?:string) {
   const latest = detail?.recent.at(-1)
   const summary = detail?.summary
-  const rate = latest?.speed ?? session?.tokensPerSecond ?? summary?.speed
+  const turn = !route || route===session?.model ? session?.tokensPerSecond : undefined
+  const rate = latest?.speed ?? turn ?? summary?.speed
   const delta = latest?.speed != null && summary?.speed && summary.samples > 1 &&
     !!summary.visibleOnly === !!latest.visibleOnly
     ? Math.round(100 * (latest.speed - summary.speed) / summary.speed) : undefined
   const source = latest?.speed != null ? latest.visibleOnly ? 'visible' : 'latest'
-    : session?.tokensPerSecond != null ? 'turnRate' : 'meanFallback'
+    : turn != null ? 'turnRate' : 'meanFallback'
   return { latest, summary, rate, source, delta } as const
 }
 

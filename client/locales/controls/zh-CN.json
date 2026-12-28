@@ -92,7 +92,7 @@
     "context": "上下文",
     "contextLabel": "上下文 {{amount}}",
     "size": "{{used}} / {{capacity}}",
-    "rate": "{{value}} tok/s",
+    "rate": "{{value}} tps",
     "average": "上轮平均 {{rate}}",
     "averageHint": "上轮平均输出速度，包含等待工具的时间。",
     "children": "子代理 · {{n}}",

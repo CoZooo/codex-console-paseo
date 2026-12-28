@@ -24,7 +24,9 @@ Select **View usage** on an account to open **Usage → Current quota week**. Sw
 
 ## Inspect a session
 
-Select the speed indicator in the composer to see generation speed and cache hits for the last 20 calls. Select context usage for an estimated breakdown, remaining space and compactions. On a phone, use the composer’s overflow menu. To save model presets from a session, enable the shortcut under **Settings → Shortcuts and indicators**.
+Use `/codex-context` to see the account and limits for the selected model, the estimated context breakdown, remaining space, and turns and calls since the last compaction. Pinning an account in the sidebar does not change this view. If the gateway has not identified an account, the session omits its quota.
+
+Select the speed indicator to see generation speed and cache hits for the last 20 calls on the selected route. When space is limited, use the composer’s overflow menu. To save model presets from a session, enable the shortcut under **Settings → Shortcuts and indicators**.
 
 Open **Subagents** to find child sessions from the past 30 days by model or parent session and review individual bills.
 

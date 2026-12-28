@@ -7,6 +7,7 @@ import type { Preferences } from './preferences.ts'
 import type { Directory } from './routing.ts'
 import { reopenSessionRpc } from '../shared/switching.ts'
 import { systemProxy } from './proxy.ts'
+import { sessionAccount } from './usage.ts'
 
 type Api = PluginHandlerContext['paseo']
 type Change = 'applied'|'queued'|'skipped'
@@ -130,6 +131,7 @@ export class Controls {
   }
 
   async roster(paseo:Api) {
+    const {identities}=await this.directory.snapshot({includeHistory:false})
     const sessions:RpcOutput<typeof rosterRpc>['sessions']=[]
     const workspaces=new Map<string,RpcOutput<typeof rosterRpc>['workspaces'][number]>()
     let cursor:string|undefined
@@ -162,7 +164,8 @@ export class Controls {
           id:agent.id,title:agent.title||agent.id.slice(-8),workspaceId,workspace:w?.title||agent.cwd,
           threadId:thread && /^[\w.-]{1,100}$/.test(thread) ? thread : undefined,
           selected,pending:pending.success?pending.data:undefined,
-          accountId:b?.active??(b?this.gateway.target(b):choiceOf(scoped))??null,
+          accountId:b?((b.turn!==undefined?b.turn:this.gateway.target(b))??b.active??null)
+            :selected==='gateway'?sessionAccount(agent.model??undefined,identities)??null:choiceOf(scoped)??null,
           managed:!!b||selected!=='gateway',running:!!agent.activeTurn||agent.status==='running'||agent.status==='initializing',
         })
       }

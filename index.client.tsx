@@ -167,12 +167,19 @@ export default function contribute(client: PluginClientContext) {
       id: "session-usage", title: messages.message("sessionUsage"), icon: "ChartColumn",
       locations: ["explorer"], Component: SessionPanel,
     }),
+    client.addSlashCommand({
+      name:"codex-context", description:messages.message("openContext"), argumentHint:messages.message("noArguments"),
+      context:"agent",onSubmit:({agent,workspaceLayout})=>{
+        workspaceLayout.open({panelId:"session-usage",params:{agentId:agent.id}},{placement:{type:"explorer"}})
+        workspaceLayout.explorer.show()
+      },
+    }),
     client.addCommandCenterItem({
       id: "usage", title: messages.message("showStats"), icon: "ChartColumn", context: "global",
       onSelect: ({ openScreen }) => openScreen({ screenId: id, params: { tab: "stats" } }),
     }),
-    client.addComposerItem({ id: "account", Component: props=><DraftAccount {...props} openScreen={value=>client.openScreen(value)}/> }),
     registerBottom(client),
+    client.addComposerItem({ id: "account", Component: props=><DraftAccount {...props} openScreen={value=>client.openScreen(value)}/> }),
     client.addComposerPillItem({ id: "session", title: messages.message("sessionUsage"), Component: AgentAccount }),
   ];
   return () => dispose.forEach(remove => remove());

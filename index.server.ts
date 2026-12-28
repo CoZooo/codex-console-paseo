@@ -7,7 +7,7 @@ import { readGatewayTimings } from './server/stats/timings.ts'
 import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { usageSource } from './server/usage.ts'
+import { modelWindow, sessionAccount, usageSource } from './server/usage.ts'
 import { dashboardRpc, enableRpc, excludeRpc, refreshRpc, rotationRpc, selectRpc, statsRpc } from './shared/contracts.ts'
 import type { Dashboard } from './shared/types.ts'
 import { displayRpc, editRpc, policyRpc, auditRpc, priceRpc } from './shared/contracts.ts'
@@ -70,11 +70,11 @@ export default function contribute(server: PluginServerContext) {
   },15 * 60000)
   timer.unref()
 
-  async function dashboard(context: PluginHandlerContext, agentId?:string, includeTrend=false): Promise<Dashboard> {
+  async function dashboard(context: PluginHandlerContext, agentId?:string, includeTrend=false, model?:string): Promise<Dashboard> {
     const handle = agentId ? context.paseo.agents.ref(agentId) : null
     const prefs = await settings.read()
     directory.configure(prefs)
-    const [{accounts,issues}, proxy, agent] = await Promise.all([
+    const [{accounts,identities,issues}, proxy, agent] = await Promise.all([
       directory.snapshot({includeTrend}), systemProxy(), handle?.refresh().then(r => r?.agent).catch(() => undefined),
     ])
     if (settings.invalid) issues.push('invalidSettings')
@@ -83,12 +83,15 @@ export default function contribute(server: PluginServerContext) {
     const threadId=agent?.runtimeInfo?.sessionId || undefined
     const nativeUsed=agent?.lastUsage?.contextWindowUsedTokens
     const nativeSize=agent?.lastUsage?.contextWindowMaxTokens
-    let lastAccountId:string|undefined
-    if (threadId && !binding?.active) {
+    const sessionModel=agentId ? model ?? agent?.model ?? undefined : undefined
+    let sessionAccountId=agentId && !binding ? sessionAccount(sessionModel,identities) : undefined
+    if (binding) {
+      const choice=binding.turn!==undefined?binding.turn:gateway.target(binding)
+      sessionAccountId=choice??binding.active
+    } else if (threadId && !sessionAccountId) {
       const {entries,owner}=await windowFor(roots,{days:30},await history.attribution())
       const latest=entries.find(e=>e.session.threadId===threadId)?.buckets.at(-1)
-      const id=latest && owner(latest)
-      if (id && accounts.some(a=>a.id===id)) lastAccountId=id
+      if (latest) sessionAccountId=sessionAccount(sessionModel??latest.model,identities,{model:latest.model,id:owner(latest)})
     }
     return {
       defaultId:binding?.workspaceChoice===undefined ? prefs.defaultId : binding.workspaceChoice,
@@ -102,11 +105,12 @@ export default function contribute(server: PluginServerContext) {
       nativeContext:!!(agent?.lastUsage?.contextWindowMaxTokens && agent.lastUsage.contextWindowUsedTokens != null),
       nativeUsed:typeof nativeUsed==='number' && nativeUsed>=0 && Number.isSafeInteger(nativeUsed)?nativeUsed:undefined,
       nativeSize:typeof nativeSize==='number' && nativeSize>0 && Number.isSafeInteger(nativeSize)?nativeSize:undefined,
-      threadId,lastAccountId,
+      threadId,sessionAccountId,sessionModel,
+      modelWindow:sessionModel?await modelWindow(sessionModel):undefined,
     }
   }
 
-  server.handle(dashboardRpc, ({agentId,includeTrend}, context) => dashboard(context,agentId,includeTrend))
+  server.handle(dashboardRpc, ({agentId,includeTrend,model}, context) => dashboard(context,agentId,includeTrend,model))
   server.handle(refreshRpc, async ({id, agentId}, context) => {
     if (!await systemProxy()) throw new Error(message('enableProxy'))
     await refresh(id)

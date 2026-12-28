@@ -45,6 +45,13 @@ export class Directory {
   excluded = new Set<string>()
   prefs?:Settings
   history?:History
+  private observed?:{accounts:Account[];identities:Identity[];at:number}
+
+  // 宿主查询单个会话时只看已识别的线路，不在圆环展开时重新扫描登录目录。
+  observedSessions() {
+    const value=this.observed
+    if (value && Date.now()-value.at<120_000) return value
+  }
   configure(prefs:Settings) {
     this.prefs = prefs
     this.excluded = new Set(prefs.excluded)
@@ -122,6 +129,7 @@ export class Directory {
   }
 
   async snapshot({includeTrend = false,includeHistory = true} = {}) {
+    const at=Date.now()
     const { credentials, issues } = await this.load()
     const identities = groupAccounts(credentials)
     const accounts = identities.map(i => this.describe(i))
@@ -129,6 +137,11 @@ export class Directory {
     accounts.sort((a,b)=>(order.get(a.id) ?? Infinity)-(order.get(b.id) ?? Infinity))
     accounts.forEach((account,index)=>account.priority=index+1)
     if (includeHistory && this.history && accounts.length) await this.history.apply(accounts,identities,this.prefs?.prices ?? {},this.prefs?.calibrations,includeTrend)
+    if (includeHistory && (!this.observed || this.observed.at<=at)) {
+      this.observed={at,accounts:accounts.map(({weekly,...account})=>account),identities:identities.map(({id,credentials})=>({
+        id, credentials:credentials.map(({source,ref,kind,current,gatewayIds,disabled})=>({source,ref,kind,current,gatewayIds,disabled})),
+      }))}
+    }
     return {identities, accounts, issues}
   }
 

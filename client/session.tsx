@@ -3,16 +3,25 @@ import { useAgent, useTranslation, type PluginAgentPanelProps } from '@getpaseo/
 import { Icon, ScrollView } from '@getpaseo/plugin/client/ui'
 import { Text, View } from 'react-native'
 import { useDashboard, useStats } from './data.ts'
+import { currentAccount,SessionQuota } from './sessionQuota.tsx'
+import { useTelemetry } from './useTelemetry.ts'
+import { ContextBody, LastCompaction } from './bottom/Context.tsx'
+import { useNumbers } from './bottom/parts.tsx'
+import { contextUsage } from './bottom/model.ts'
+import { reportModel } from '../shared/pricing.ts'
 import { providerName, useFormat } from './format.ts'
-import { Bar, Button, ConsoleTheme, Notice, ui, Pending, useTheme } from './ui.tsx'
+import { Button, ConsoleTheme, Notice, ui, Pending, useTheme } from './ui.tsx'
 
 function Detail({host, params, openScreen}: PluginAgentPanelProps) {
   const {t} = useTranslation(messages)
-  const {percent, stamp, tokens, modelName} = useFormat()
+  const {stamp, tokens, modelName} = useFormat()
+  const {pct} = useNumbers()
   const {c,base,small} = useTheme()
   const provider = useAgent(params.agentId, a => a.provider)
-  const dashboard = useDashboard(host.id,params.agentId,30000)
+  const selected = useAgent(params.agentId, a => a.model)
+  const dashboard = useDashboard(host.id,params.agentId,30000,false,selected)
   const id = dashboard.data?.threadId
+  const {data:telemetry}=useTelemetry(host.id,{threadId:id},!!id)
   const stats = useStats(host.id,id,!!id)
   if (provider && provider !== 'codex') return <Notice>{t('selectCodex')}</Notice>
   if (dashboard.isPending || (id && stats.isPending)) return <Pending />
@@ -20,25 +29,34 @@ function Detail({host, params, openScreen}: PluginAgentPanelProps) {
     void dashboard.refetch()
     if (id) void stats.refetch()
   }} />
-  const session = id && stats.data?.sessions.find(item => item.threadId === id)
-  if (!session) return <Notice>{t('noSessions')}</Notice>
+  const session = id ? stats.data?.sessions.find(item => item.threadId === id) : undefined
+  const active=currentAccount(dashboard.data)
+  const quota=active?<SessionQuota host={host.id} data={dashboard.data}
+    openUsage={()=>openScreen({screenId:'console',params:{tab:'stats',account:active.id}})}/>:null
+  const usage = contextUsage(session,telemetry,dashboard.data)
+  const context=usage?<View style={{...ui.panel,backgroundColor:c.surface1,borderColor:c.border}}>
+    <View style={ui.row}>
+      <Text style={{...ui.grow,color:c.foreground,fontWeight:'600',fontSize:base}}>{t('context')}</Text>
+      {usage.fraction!=null?<Text style={{...ui.num,color:c.foreground,fontWeight:'600'}}>{pct(usage.fraction)}</Text>:null}
+    </View>
+    <ContextBody usage={usage} detail={telemetry}/>
+  </View>:telemetry?.lastCompaction?<LastCompaction detail={telemetry}/>:null
+  if (!session) return <ScrollView contentContainerStyle={{gap:18}}>{quota}{context}{!context?<Notice>{t('noSessions')}</Notice>:null}</ScrollView>
   const children = stats.data?.sessions.filter(s => s.parentId === id) ?? []
-  const context = session.contextUsed && session.contextSize ? 100 * session.contextUsed / session.contextSize : undefined
   const details = [
     [t('input'),tokens(session.input)],[t('cached'),tokens(session.cached)],
     [t('output'),tokens(session.output)],[t('reasoning'),tokens(session.reasoning)],
   ]
   return <ScrollView contentContainerStyle={{gap:18}}>
     <View style={{gap:5}}>
-      <Text selectable style={{color:c.foreground,fontSize:base,fontWeight:'600'}}>{modelName(session.model)}</Text>
+      <Text selectable style={{color:c.foreground,fontSize:base,fontWeight:'600'}}>{modelName(reportModel(selected||session.model))}</Text>
       <Text style={{color:c.foregroundMuted,fontSize:small}}>
-        {[providerName(session.provider),stamp(session.updatedAt),session.tokensPerSecond && t('speed',{speed:session.tokensPerSecond})].filter(Boolean).join(' · ')}
+        {[(!selected||session.model===selected)&&providerName(session.provider),stamp(session.updatedAt),
+          (!selected||session.model===selected)&&session.tokensPerSecond && t('speed',{speed:session.tokensPerSecond})].filter(Boolean).join(' · ')}
       </Text>
     </View>
-    {context != null ? <View style={{gap:7}}>
-      <Text style={{color:c.foreground,fontSize:small}}>{t('context')}  {percent(context)}　{tokens(session.contextUsed!)} / {tokens(session.contextSize!)}</Text>
-      <Bar value={context} color={context > 85 ? c.statusWarning : c.accent} />
-    </View> : null}
+    {quota}
+    {context}
     <View style={{...ui.panel,borderColor:c.border,backgroundColor:c.surface1}}>
       <Text style={{color:c.foreground,fontWeight:'600',fontSize:base}}>{t('monthly',{n:tokens(session.input+session.output)})}</Text>
       {details.map(([label,value]) => <View key={label} style={ui.row}>

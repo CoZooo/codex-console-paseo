@@ -32,12 +32,13 @@ export const telemetryRpc = defineRpc({
     range: usageRange.optional(),
     threadId: label.optional(), days: count.max(365).optional(), provider: label.optional(),
     weekly:z.boolean().optional(),scope:z.enum(['main','subagent']).optional(),
-    model: label.optional(), accountId: label.optional(), offset: count.optional(),
+    model: label.optional(), route: label.optional(), accountId: label.optional(), offset: count.optional(),
   }),
   output: z.object({
     models: z.array(health), recent: z.array(sample), audit: z.array(sample),
     compactions: count, context: breakdown.extend({ at: count }).optional(),
-    lastCompactionCall: count.optional(), categories: categories.optional(), summary: summary.optional(),
+    lastCompaction: z.object({ calls: count, turns: count.optional() }).optional(),
+    categories: categories.optional(), summary: summary.optional(),
   }),
 })
 

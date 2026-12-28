@@ -30,6 +30,7 @@
   "sessions": "Sessions",
   "settings": "Settings",
   "sessionUsage": "Codex session usage",
+  "openContext": "Show context usage and limits for the selected Codex model",
   "showStats": "View Codex usage",
   "all": "All",
   "ready": "Ready",
@@ -70,7 +71,7 @@
   "emptyAgents": "No matching Codex subagents on this host.",
   "searchAgents": "Search subagents",
   "failure": "Couldn’t complete the action. Check the system proxy and sign-in.",
-  "speed": "{{speed}} tok/s",
+  "speed": "{{speed}} tps",
   "notice": {
     "resetReported": "Codex reset reported",
     "resetCheck": "Refresh quota to check your accounts.",

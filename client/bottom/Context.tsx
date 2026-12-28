@@ -7,7 +7,17 @@ import type { Readout } from './index.tsx'
 
 type Usage = NonNullable<ReturnType<typeof contextUsage>>
 
-function ContextBody({ usage, detail }: { usage: Usage; detail?: Telemetry }) {
+export function LastCompaction({ detail }: { detail: Telemetry }) {
+  const { t, format } = useNumbers()
+  if (!detail.lastCompaction) return null
+  const { calls, turns } = detail.lastCompaction
+  const count = t(calls === 1 ? 'callAgo' : 'callsAgo', { n: format(calls) })
+  const value = !calls && !turns ? t('noCallsSince') : turns == null ? count :
+    t('compactionAge', { turns: turns ? t(turns === 1 ? 'oneTurn' : 'turns', { n: format(turns) }) : t('thisTurn'), calls: count })
+  return <Metric label={t('lastCompact')} value={value} />
+}
+
+export function ContextBody({ usage, detail }: { usage: Usage; detail?: Telemetry }) {
   const { c, title, base, small } = useTheme()
   const { t, format, tokens, pct } = useNumbers()
   const { limit, used, parts, estimated } = usage
@@ -40,9 +50,9 @@ function ContextBody({ usage, detail }: { usage: Usage; detail?: Telemetry }) {
         {remaining != null ? <Metric color={c.border} label={t('remaining')} value={tokens(remaining)} /> : null}
       </View>
     </> : null}
-    {detail?.lastCompactionCall ? <>
+    {detail?.lastCompaction ? <>
       <Divider />
-      <Metric label={t('lastCompact')} value={t('after', { n: format(detail.lastCompactionCall) })} />
+      <LastCompaction detail={detail} />
     </> : null}
   </>
 }
@@ -60,6 +70,6 @@ export function Context({ view }: { view: Readout }) {
   return <Panel title={t('context')} icon="Gauge" color={color} label={label} caption={model} sheet={sheet}
     at={detail?.context?.at ?? session?.updatedAt} bill={bill} refresh={refresh}
     trailing={fraction != null ? <Text style={{ ...ui.num, fontSize: base, color, fontWeight: '600' }}>{pct(fraction)}</Text> : null}>
-    {usage ? <ContextBody usage={usage} detail={detail} /> : empty}
+    {usage ? <ContextBody usage={usage} detail={detail} /> : detail?.lastCompaction ? <LastCompaction detail={detail} /> : empty}
   </Panel>
 }

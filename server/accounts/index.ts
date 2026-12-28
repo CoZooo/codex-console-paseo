@@ -64,6 +64,7 @@ export async function discover(options: DiscoveryOptions = {}): Promise<{ creden
     jsonFile(join(directory, 'providers.json'), 'Magpie'),
   ])
   const current = subscription(object(auth), 'codex', 'active')
+  if (current) current.current=true
   const saved = rows(object(auth).other_sessions).map(record => subscription(record, 'codex', 'saved'))
   const credentials = [
     current, ...saved,

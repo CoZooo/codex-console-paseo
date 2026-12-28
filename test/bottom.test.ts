@@ -25,6 +25,9 @@ test('context uses matching breakdowns and keeps cached and reasoning tokens ins
   assert.equal(contextUsage(undefined, undefined, native)?.fraction, 0.5)
   assert.equal(contextUsage(undefined, detail, native)?.limit, undefined)
   assert.equal(contextUsage(), undefined)
+  const changed={sessionModel:'other/sample',modelWindow:500} as Dashboard
+  assert.equal(contextUsage(session,detail,changed)?.fraction,0.2)
+  assert.equal(contextUsage(session,detail,{...changed,modelWindow:undefined})?.limit,undefined)
 })
 
 test('speed averages weight actual time, include only visible output when measured, and keep missing samples as gaps', () => {
@@ -41,6 +44,7 @@ test('speed averages weight actual time, include only visible output when measur
   assert.equal(speedReading(session, { ...detail, summary, recent: [slow] }).delta, undefined)
   const fallback = speedReading({ ...session, tokensPerSecond: 5 }, { ...detail, summary })
   assert.equal(fallback.source, 'turnRate')
+  assert.equal(speedReading({ ...session,tokensPerSecond:5 },undefined,'other/sample').rate,undefined)
   assert.equal(fallback.delta, undefined)
 })
 

@@ -64,11 +64,11 @@ export function Divider() {
 
 type PanelProps = {
   title: string; icon: string; color: string; label: string; sheet: boolean; caption?: string
-  trailing?: ReactNode; at?: number; bill?: () => void; refresh: () => void
+  trailing?: ReactNode; openConsole?: () => void; at?: number; bill?: () => void; refresh: () => void
   children: ReactNode
 }
 
-export function Panel({ title, caption, icon, color, label, sheet, trailing, at, bill, children, refresh }: PanelProps) {
+export function Panel({ title, caption, icon, color, label, sheet, trailing, openConsole, at, bill, children, refresh }: PanelProps) {
   const { c, small, base, tiny } = useTheme()
   const { t, relative } = useNumbers()
   const anchor = useRef<View>(null)
@@ -91,7 +91,7 @@ export function Panel({ title, caption, icon, color, label, sheet, trailing, at,
   return <View ref={anchor} collapsable={false}>
     <Pressable accessibilityRole="button" accessibilityLabel={[title, label].filter(Boolean).join(' · ')}
       accessibilityState={{ expanded: !!opened }} onPress={show} hitSlop={3}
-      style={s => ({ ...ui.row, gap: 5, minHeight: 28, paddingHorizontal: 7, borderRadius: 8,
+      style={s => ({ ...ui.row, gap: 3, minWidth: 28, minHeight: 28, justifyContent: 'center', paddingHorizontal: 3, borderRadius: 8,
         backgroundColor: opened || s.pressed || (s as {hovered?: boolean}).hovered ? c.surface2 : 'transparent' })}>
       <Icon name={icon} size={small + 2} color={color} />
       {label ? <Text numberOfLines={1} style={{ ...ui.num, color: icon === 'Gauge' ? color : c.foreground, fontSize: small }}>
@@ -110,6 +110,12 @@ export function Panel({ title, caption, icon, color, label, sheet, trailing, at,
             <Text style={{ color: c.foreground, fontSize: base, fontWeight: '600' }}>{title}</Text>
             <Text numberOfLines={1} style={{ ...ui.grow, fontSize: small, color: c.foregroundMuted }}>{caption}</Text>
             {trailing}
+            {openConsole ? <Pressable accessibilityRole="button" accessibilityLabel={t('console')}
+              onPress={() => { close(); openConsole() }}
+              style={{ ...ui.row, gap: 4, paddingVertical: 5, paddingHorizontal: 9, borderRadius: 8, backgroundColor: c.surface2 }}>
+              <Text style={{ fontSize: small, fontWeight: '600', color: c.foreground }}>{t('console')}</Text>
+              <Icon name="ArrowUpRight" size={small} color={c.foregroundMuted} />
+            </Pressable> : null}
             {!rect ? <Pressable accessibilityRole="button" accessibilityLabel={t('close')} hitSlop={6} onPress={close}>
               <Icon name="X" size={17} color={c.foregroundMuted} />
             </Pressable> : null}

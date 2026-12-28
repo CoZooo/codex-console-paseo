@@ -6,6 +6,7 @@ export type Credential = {
   chatgptUserId?: string
   scope?: string
   gatewayIds?: string[]
+  current?: boolean
   quotaAt?: number
   source: Source
   ref: string
@@ -96,7 +97,9 @@ export type Dashboard = {
   nativeContext?: boolean
   nativeUsed?: number
   nativeSize?: number
-  lastAccountId?: string
+  sessionAccountId?: string
+  sessionModel?: string
+  modelWindow?: number
   rotation: boolean
   displayId: string | null
   shownId?: string

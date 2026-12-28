@@ -69,7 +69,7 @@ export function SessionManager({host,workspace,focus,navigation}:{
   const items=data.accounts.filter(a=>a.status==='ready').map(a=>({label:name(a.id),value:a.id}))
   const options=[{label:t('inherit'),value:'default'},...(data.rotation?[{label:t('automatic'),value:'auto'}]:[]),...items]
   const accountFilter=[{label:t('all'),value:'*'},{label:t('system'),value:'gateway'},...data.accounts.map(a=>({value:a.id,label:name(a.id)}))]
-  const shown=sessions.filter(s=>(!scope||scope===s.workspaceId)&&(!filter||filter===(s.managed?s.accountId:'gateway'))&&
+  const shown=sessions.filter(s=>(!scope||scope===s.workspaceId)&&(!filter||filter===s.accountId||(!s.managed&&filter==='gateway'))&&
     [s.workspace,s.title].some(v=>v.toLowerCase().includes(search.trim().toLowerCase())))
   const eligible=shown.filter(s=>s.managed)
   const ids=eligible.filter(s=>selected.includes(s.id)).map(s=>s.id)
@@ -133,7 +133,7 @@ export function SessionManager({host,workspace,focus,navigation}:{
           </Pressable>
           {navigation?<Button compact icon="ArrowUpRight" label={t('go')} onPress={()=>navigation.openAgent({agentId:s.id,serverId:host})}/>:null}
         </View>
-        <Text style={labelStyle}>{t('current')} · {s.managed?name(s.accountId??s.selected):t('system')}</Text>
+        <Text style={labelStyle}>{t('current')} · {s.managed?name(s.accountId??s.selected):[t('system'),s.accountId&&name(s.accountId)].filter(Boolean).join(' · ')}</Text>
         {!s.pending && !s.running ? single?.agentId===s.id ? <View style={{gap:8}}>
           <Notice>{t(single.choice==='gateway'?'launch.originalHint':'launch.hint')}</Notice>
           <View style={ui.wrap}>

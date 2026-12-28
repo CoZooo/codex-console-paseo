@@ -8,8 +8,7 @@ import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { Dashboard } from "../shared/types.ts";
 import { composerAgentKey } from "../shared/controls.ts";
 import { Panel } from "./bottom/parts.tsx";
-import { quotaMeters } from "./pace.ts";
-import { QuotaRow } from "./sidebar.tsx";
+import { currentAccount, SessionQuota } from "./sessionQuota.tsx";
 import { useAppearance } from "./appearance.tsx";
 import { useActions, useDashboard, useStats } from "./data.ts";
 import { accountName, useFormat } from "./format.ts";
@@ -113,38 +112,41 @@ function QuickSwitch({ agentId, host, close, openScreen, layout, showUsage }: Pl
   );
 }
 
-function resolved(data: Dashboard) {
-  if (!data.enabled) return;
-  const id = data.agentChoice === undefined ? data.defaultId : data.agentChoice;
-  return data.accounts.find(account => account.id === (id ?? (data.rotation ? data.recommendedId : undefined)));
-}
-
 function AccountPopover(props: PluginComposerPillPopoverProps) {
+  const [choose, setChoose] = useState(false);
+  const [composer] = useComposers({agentId:props.agentId});
+  const {data} = useDashboard(props.host.id,props.agentId,30_000,false,composer?.agent.model);
+  const {t} = useControls();
+  const account = currentAccount(data);
+  const showUsage = () => {
+    props.close();
+    props.openScreen({screenId:"console",params:{tab:"stats",...(account ? {account:account.id} : {})}});
+  };
   return <ConsoleTheme.Provider value={props.theme}>
-    <QuickSwitch {...props} showUsage={() => {
-      props.close();
-      props.openScreen({screenId:"console",params:{tab:"stats"}});
-    }} />
+    {choose ? <QuickSwitch {...props} showUsage={showUsage}/> :
+      <ScrollView style={{flexShrink:1,width:props.layout.compact?"100%":344}} contentContainerStyle={{padding:14,gap:10}}>
+        <SessionQuota host={props.host.id} data={data} openUsage={showUsage}/>
+        <Button compact label={t("session.account")} icon="ArrowLeftRight" onPress={()=>setChoose(true)}/>
+      </ScrollView>}
   </ConsoleTheme.Provider>;
 }
 
-function Pill({ agentId, host, openPopover, openScreen }: PluginComposerPillItemProps) {
+function Pill({ agentId, host, openPopover, openScreen, model }: PluginComposerPillItemProps & {model?:string|null}) {
   const { t, locale } = useControls();
-  const { shortQuota } = useFormat();
-  const { data } = useDashboard(host.id, agentId, 30_000);
+  const { quotaPercent } = useFormat();
+  const { data } = useDashboard(host.id, agentId, 30_000,false,model);
   const { showAgents, showAccount } = useAppearance(host.id);
   const live = useAgents({hosts:[host.id],where:a=>a.parentAgentId===agentId && a.provider==="codex"});
   const thread = data?.threadId;
   const stats = useStats(host.id,thread,!!thread && showAgents);
   const count = live.length || (thread && stats.data?.sessions.filter(s=>s.parentId===thread).length);
   if (!data) return null;
-  const active = data.accounts.find(a => a.id === data.activeId) ?? resolved(data);
-  const name = active ? accountName(active, data.accounts) : t("choice.none");
-  const short = name.length > 24 ? name.slice(0, 12) + "…" + name.slice(-9) : name;
+  const active = currentAccount(data);
+  const name = active ? accountName(active, data.accounts) : t("choice.title");
   return <>
     {data.enabled && data.managed && showAccount ? <ComposerPill icon={data.proxy ? "UserRound" : "ShieldAlert"}
-      label={[short,shortQuota(active,Date.now())].filter(Boolean).join(" · ")}
-      title={[name,t("choice.select")].join(" · ")} onPress={() => openPopover(AccountPopover)}/> : null}
+      label={active ? quotaPercent(active, Date.now()) ?? t("unknown") : name}
+      title={[name,t("choice.quota")].join(" · ")} onPress={() => openPopover(AccountPopover)}/> : null}
     {showAgents && count ? <ComposerPill icon="Bot" label={t("session.children",{n:count.toLocaleString(locale)})}
       title={t("session.openChildren")} onPress={()=>openScreen({screenId:"console",params:{tab:"agents"}})}/> : null}
   </>;
@@ -160,41 +162,28 @@ export function AgentAccount(props: PluginComposerPillItemProps) {
       void composer.setMetadata({[composerAgentKey]:props.agentId}).catch(()=>{});
     }
   },[provider,props.agentId,tag,composer?.context,composer?.agent.provider]);
-  return provider === "codex" ? <Pill {...props} /> : null;
+  return provider === "codex" ? <Pill {...props} model={composer?.agent.model} /> : null;
 }
 
 type AccountProps = PluginComposerItemProps & { openScreen: PluginClientContext["openScreen"] }
 
-function AccountMeter({host,layout,agentId,openScreen}:AccountProps & {agentId:string}) {
+function AccountMeter({host,layout,agentId,model,openScreen}:AccountProps & {agentId:string;model:string|null}) {
   const { t } = useControls();
   const { c } = useTheme();
-  const { planName, percent } = useFormat();
+  const { quotaPercent } = useFormat();
   const [revision,setRevision] = useState(0);
-  const { data,refetch } = useDashboard(host.id,agentId,30_000);
-  const actions = useActions(host.id);
-  if (!data || data.managed || !data.accounts.length) return null;
-  const now=Date.now();
-  const last=data.accounts.find(a=>a.id===data.lastAccountId);
-  const shown=data.accounts.find(a=>a.id===data.displayId) ?? last ?? data.accounts.find(a=>a.id===data.shownId);
-  const values=quotaMeters(shown,now,data.resetHint).flatMap(m=>m.value==null?[]:[m.value]);
-  const label=[shown?.note || planName(shown?.plan) || t("codex"),values.length ? percent(Math.min(...values)) : null].filter(Boolean).join(" ");
-  const open=(account?:string)=>{
-    setRevision(v=>v+1);
-    openScreen({screenId:"console",params:account?{tab:"stats",account}:{tab:"accounts"}});
-  };
+  const { data,refetch } = useDashboard(host.id,agentId,30_000,false,model);
+  const shown=currentAccount(data);
+  if (!data || data.managed || !shown) return null;
+  const label = quotaPercent(shown, Date.now()) ?? t("unknown");
   return <Panel key={revision} icon="UserRound" label={label} title={t("choice.quota")} color={c.foregroundMuted}
-    caption={shown && accountName(shown,data.accounts)} sheet={layout.compact || layout.platform!=="web"}
-    trailing={<Button compact icon="Settings2" label={t("choice.manage")} onPress={()=>open()}/>}
+    sheet={layout.compact || layout.platform!=="web"}
+    openConsole={() => openScreen({screenId:"console",params:{tab:"accounts"}})}
     refresh={()=>void refetch({cancelRefetch:false})}>
-    {data.accounts.map(account=><QuotaRow key={account.id} account={account} now={now} data={{...data,shownId:shown?.id}}
-      actions={actions} openUsage={()=>open(account.id)}/>)}
-    {actions.error ? <Notice warning>{actions.error}</Notice> : null}
-    <View style={ui.wrap}>
-      {data.displayId ? <Button compact icon="Undo2" label={t("sidebar.restoreAuto")} disabled={actions.pending}
-        onPress={()=>actions.run({type:"display",id:null})}/> : null}
-      {data.proxy ? <Button compact icon="RefreshCw" busy={actions.refreshing} disabled={actions.pending}
-        label={t("choice.refresh")} onPress={()=>actions.run({type:"refresh"})}/> : null}
-    </View>
+    <SessionQuota host={host.id} data={data} openUsage={()=>{
+      setRevision(v=>v+1);
+      openScreen({screenId:"console",params:{tab:"stats",account:shown.id}});
+    }}/>
   </Panel>;
 }
 
@@ -208,7 +197,8 @@ export function DraftAccount(props: AccountProps) {
   if (!showAccount || composer.agent.provider !== "codex") return null;
   const agentId=composer.agent.metadata[composerAgentKey];
   if (composer.context==="agent") return typeof agentId==="string" && agentId ?
-    <ConsoleTheme.Provider value={props.theme}><AccountMeter key={agentId} {...props} agentId={agentId}/></ConsoleTheme.Provider>:null;
+    <ConsoleTheme.Provider value={props.theme}><AccountMeter key={JSON.stringify([agentId,composer.agent.model])}
+      {...props} agentId={agentId} model={composer.agent.model}/></ConsoleTheme.Provider>:null;
   if (!data?.enabled) return null;
   const value = composer.agent.metadata.codexConsoleAccountId;
   const id = typeof value === "string" ? value : "gateway";

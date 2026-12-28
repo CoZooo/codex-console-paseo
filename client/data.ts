@@ -23,7 +23,7 @@ export function useLastResult<T, P>(scope:string, data:T|undefined, params:P) {
 
 const dashboardKey = (host: string) => ["codex-console", host, "accounts"] as const;
 
-export function useDashboard(host: string, agentId?: string, interval: number | false = false, includeTrend = false) {
+export function useDashboard(host: string, agentId?: string, interval: number | false = false, includeTrend = false, model?: string | null) {
   const read = useRpc(dashboardRpc);
   const visible = useContext(PageVisible)
   const { t } = useTranslation(messages);
@@ -33,8 +33,9 @@ export function useDashboard(host: string, agentId?: string, interval: number | 
     return t(`notice.${key as keyof typeof messages.resources.en.notice}`, { source });
   }
   return useQuery({
-    queryKey: includeTrend ? [...dashboardKey(host), agentId, "weekly"] : [...dashboardKey(host), agentId],
-    queryFn: () => read({ agentId, includeTrend }),
+    queryKey: model ? [...dashboardKey(host), agentId, "model", model] :
+      includeTrend ? [...dashboardKey(host), agentId, "weekly"] : [...dashboardKey(host), agentId],
+    queryFn: () => read({ agentId, includeTrend, model:model || undefined }),
     select: (data):Dashboard => ({
       ...data,
       accounts:data.accounts.map(account => ({
@@ -108,9 +109,10 @@ export function useActions(host: string, agentId?: string) {
       cache.setQueryData(queryKey, data);
       if (action.type === "select" && agentId) {
         void cache.invalidateQueries({queryKey:["codex-console",host,"roster"]});
+        void cache.invalidateQueries({queryKey:[...key,agentId,"model"]});
         return;
       }
-      void cache.invalidateQueries({ queryKey: key, predicate: (query) => query.queryKey[3] !== agentId || query.queryKey[4] === "weekly" });
+      void cache.invalidateQueries({ queryKey: key, predicate: (query) => query.queryKey[3] !== agentId || query.queryKey[4] != null });
     },
   });
   return {

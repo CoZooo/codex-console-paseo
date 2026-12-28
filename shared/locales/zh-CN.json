@@ -30,6 +30,7 @@
   "sessions": "会话",
   "settings": "设置",
   "sessionUsage": "Codex 会话用量",
+  "openContext": "查看当前 Codex 模型的上下文和账号额度",
   "showStats": "查看 Codex 用量",
   "all": "全部",
   "ready": "可用",
@@ -70,7 +71,7 @@
   "emptyAgents": "当前主机中没有符合条件的 Codex 子代理。",
   "searchAgents": "搜索子代理",
   "failure": "操作未完成，请检查系统代理与账号状态后重试。",
-  "speed": "{{speed}} tok/s",
+  "speed": "{{speed}} tps",
   "notice": {
     "resetReported": "Codex 已有重置报告",
     "resetCheck": "请刷新额度，查看各账号是否已恢复。",

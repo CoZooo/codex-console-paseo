@@ -19,7 +19,7 @@ type Props = PluginComposerItemProps & { openScreen: PluginClientContext['openSc
 type Kind = 'context' | 'speed'
 
 export type Readout = {
-  dashboard?: Dashboard; session?: SessionStat; detail?: Telemetry; model?: string
+  dashboard?: Dashboard; session?: SessionStat; detail?: Telemetry; model?: string; route?: string
   status: 'idle' | 'running' | 'error' | 'initializing' | 'closed' | null
   sheet: boolean; empty: ReactNode; refresh: () => void
   bill?: () => void; open: (tab: 'stats' | 'pricing' | 'accounts') => void
@@ -33,11 +33,11 @@ function ReadoutItem({ host, layout, openScreen, agentId, model, kind, showNativ
   const running = status === 'running'
   const wasRunning = useRef(running)
   const [revision, setRevision] = useState(0)
-  const dashboard = useDashboard(host.id, agentId, 30_000)
+  const dashboard = useDashboard(host.id, agentId, 30_000, false, model)
   const thread = dashboard.data?.threadId
   const visible = kind === 'speed' || showNative || !dashboard.data?.nativeContext
   const stats = useStats(host.id, thread, !!thread && visible)
-  const telemetry = useTelemetry(host.id, { threadId: thread }, !!thread && visible)
+  const telemetry = useTelemetry(host.id, { threadId: thread, route:kind==='speed' && model ? model : undefined }, !!thread && visible)
   const session = thread ? stats.data?.sessions.find(s => s.threadId === thread) : undefined
   const detail = thread ? telemetry.data : undefined
   const { refetch: readDashboard } = dashboard
@@ -61,9 +61,10 @@ function ReadoutItem({ host, layout, openScreen, agentId, model, kind, showNativ
   }
   const pending = dashboard.isPending || !!thread && (stats.isPending || telemetry.isPending)
   const failed = dashboard.isError || !!thread && (stats.isError || telemetry.isError)
-  const name = detail?.recent.at(-1)?.model ?? session?.model ?? model
+  const name = model ?? dashboard.data?.sessionModel ?? detail?.recent.at(-1)?.model ?? session?.model
   const view: Readout = {
     dashboard: dashboard.data, session, detail, status, model: name && name !== 'unknown' ? reportModel(name) : undefined,
+    route: model ?? undefined,
     sheet: layout.compact || layout.platform !== 'web', refresh, open, bill: thread ? () => open('stats') : undefined,
     empty: pending ? <Pending /> : failed ? <View style={{ gap: 8 }}>
       <Notice warning>{t('failure')}</Notice>
@@ -80,7 +81,7 @@ function Item({ kind, ...props }: Props & { kind: Kind }) {
   if (context !== 'agent' || agent.provider !== 'codex' || typeof agentId !== 'string' || !agentId ||
       !(kind === 'speed' ? appearance.showSpeed : appearance.showContext)) return null
   return <ConsoleTheme.Provider value={consoleTheme(props.theme, appearance.theme)}>
-    <ReadoutItem {...props} key={props.host.id + ':' + agentId} kind={kind} agentId={agentId}
+    <ReadoutItem {...props} key={JSON.stringify([props.host.id,agentId,agent.model])} kind={kind} agentId={agentId}
       model={agent.model} showNative={appearance.showWhenNative} />
   </ConsoleTheme.Provider>
 }
@@ -95,7 +96,7 @@ export function SpeedItem(props: Props) {
 
 export function registerBottom(client: PluginClientContext) {
   const openScreen: PluginClientContext['openScreen'] = input => client.openScreen(input)
-  const context = client.addComposerItem({ id: 'context', Component: props => <ContextItem {...props} openScreen={openScreen} /> })
   const speed = client.addComposerItem({ id: 'speed', Component: props => <SpeedItem {...props} openScreen={openScreen} /> })
-  return () => { context(); speed() }
+  const context = client.addComposerItem({ id: 'context', Component: props => <ContextItem {...props} openScreen={openScreen} /> })
+  return () => { speed(); context() }
 }

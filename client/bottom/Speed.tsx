@@ -18,8 +18,8 @@ function Records({ view }: { view: Readout }) {
   const amounts = detail?.summary ?? session
   if (!amounts) return null
   const { requests, input, cached, output, reasoning } = amounts
-  const account = dashboard?.accounts.find(a => a.id === (dashboard.lastAccountId ?? dashboard.activeId))
-  const provider = providerName(latest?.provider ?? session?.provider)
+  const account = dashboard?.accounts.find(a => a.id === dashboard.sessionAccountId)
+  const provider = providerName(latest?.provider ?? (!view.route||session?.model===view.route ? session?.provider : undefined))
   const cost = session?.cost?.toLocaleString(locale, {
     style: 'currency', currency: 'USD', maximumFractionDigits: session.cost < 0.01 ? 6 : 2,
   })
@@ -37,7 +37,7 @@ function Records({ view }: { view: Readout }) {
       </Pressable> : null}
       {latest?.input ? <Metric label={t('cache')} note={relative(latest.at)}
         value={latest.cached ? t('hit', { pct: pct(latest.cached / latest.input) }) : t('miss')} /> : null}
-      {account && dashboard ? <Metric label={t(dashboard.lastAccountId ? 'lastAccount' : 'activeAccount')}
+      {account && dashboard ? <Metric label={t('activeAccount')}
         value={planName(account.plan) ?? ''} note={accountName(account, dashboard.accounts)} /> : null}
     </View>
     <Divider />
@@ -71,7 +71,7 @@ function SpeedBody({ view }: { view: Readout }) {
   const { c, small, tiny, large, title } = useTheme()
   const { t, decimal, seconds, format, pct } = useNumbers()
   const { session, detail } = view
-  const { rate, source, delta, latest, summary } = speedReading(session, detail)
+  const { rate, source, delta, latest, summary } = speedReading(session, detail, view.route)
   const hints = [
     latest && t('outputCount', { n: format(latest.visibleOnly ? latest.output - latest.reasoning : latest.output) }),
     latest?.ttft ? t('firstTime', { value: seconds(latest.ttft) })
@@ -113,19 +113,14 @@ function SpeedBody({ view }: { view: Readout }) {
 }
 
 export function Speed({ view }: { view: Readout }) {
-  const { c, small } = useTheme()
+  const { c } = useTheme()
   const { t, format } = useNumbers()
   const { session, detail, status, sheet, bill, refresh, open } = view
-  const { rate, latest } = speedReading(session, detail)
+  const { rate, latest } = speedReading(session, detail, view.route)
   const rateLabel = rate == null ? '' : t('rate', { value: format(rate) })
   const label = rateLabel && latest?.speed == null ? t('avgSpeed', { rate: rateLabel }) : rateLabel
-  const shortcut = <Pressable accessibilityRole="button" onPress={() => open('accounts')}
-    style={{ ...ui.row, gap: 4, paddingVertical: 5, paddingHorizontal: 9, borderRadius: 8, backgroundColor: c.surface2 }}>
-    <Text style={{ fontSize: small, fontWeight: '600', color: c.foreground }}>{t('console')}</Text>
-    <Icon name="ArrowUpRight" size={small} color={c.foregroundMuted} />
-  </Pressable>
   return <Panel title={t('speed')} icon="Activity" color={c.accent} label={label} caption={status ? t(status) : undefined}
-    sheet={sheet} bill={bill} refresh={refresh} at={latest?.at ?? session?.updatedAt} trailing={shortcut}>
+    sheet={sheet} bill={bill} refresh={refresh} at={latest?.at ?? session?.updatedAt} openConsole={() => open('accounts')}>
     {rate != null || latest || session?.requests ? <SpeedBody view={view} /> : view.empty}
   </Panel>
 }

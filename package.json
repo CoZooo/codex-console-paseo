@@ -1,6 +1,6 @@
 {
   "name": "codex-console-paseo",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Track Codex limits, reset announcements, weekly capacity and session costs in Paseo.",
   "license": "Apache-2.0",
   "repository": {
