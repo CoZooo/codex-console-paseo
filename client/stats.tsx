@@ -11,7 +11,7 @@ import { effectivePrice, priceFor, pricingKey, standardPrice } from "../shared/p
 import type { Sample } from "../shared/telemetry.ts";
 import { useTelemetry } from "./useTelemetry.ts";
 import type { Dashboard, Price, SessionStat, UsageStats } from "../shared/types.ts";
-import { PageVisible, useDashboard, useLastResult, useStats } from "./data.ts";
+import { hiddenAccountIds, PageVisible, useDashboard, useLastResult, useStats } from "./data.ts";
 import { accountName, providerName, useFormat } from "./format.ts";
 import { insightsMessages } from "./insightsMessages.ts";
 import { WeeklyTrend } from "./weeklyTrend.tsx";
@@ -545,11 +545,13 @@ function Weekly({ host, data, totals, select, showUnknown, calendar }: {
 }) {
   const { c, base, title, small } = useTheme();
   const { t, stamp, integer, usd, amount, percent } = useInsights();
-  const candidates = totals.windows.flatMap(period => {
+  const hidden = new Set(hiddenAccountIds(data))
+  const windows = totals.windows.filter(period=>!hidden.has(period.accountId))
+  const candidates = windows.flatMap(period => {
     const account = data?.accounts.find(a => a.id === period.accountId && a.weekly?.resetAt === period.resetAt);
     return account ? [{ account, ...period }] : [];
   });
-  const account = totals.windows.length === 1 ? candidates[0]?.account : undefined;
+  const account = windows.length === 1 ? candidates[0]?.account : undefined;
   const week = account?.weekly;
   const [open, setOpen] = useState(!!week?.calibration);
   const priced = candidates.filter(row => row.account.weekly?.dollarsLeft != null);
@@ -557,14 +559,14 @@ function Weekly({ host, data, totals, select, showUnknown, calendar }: {
   const unassigned = totals.unassignedTokens > 0 ? <View style={ui.wrap}>
     <Button compact label={t("weekly.inspect")} onPress={showUnknown} />
   </View> : null;
-  if (!totals.windows.length) return <View style={ui.wrap}>
+  if (!windows.length) return <View style={ui.wrap}>
     <Button compact label={t("weekly.calendar")} onPress={calendar} />
     {unassigned}
   </View>;
   if (!week || !account) return <View style={{ ...ui.panel, backgroundColor: c.surface1, borderColor: c.border }}>
     <View style={{ ...ui.wrap, justifyContent: "space-between" }}>
       <Text style={{ color: c.foreground, fontSize: base, fontWeight: "600" }}>
-        {t("weekly.accounts", { value: integer(totals.windows.length) })}
+        {t("weekly.accounts", { value: integer(windows.length) })}
       </Text>
       <Button compact icon={open ? "ChevronUp" : "ChevronDown"} label={t("weekly.periods")} onPress={() => setOpen(!open)} />
     </View>
@@ -579,7 +581,7 @@ function Weekly({ host, data, totals, select, showUnknown, calendar }: {
         }) : ""}
       </Text>
     </View> : null}
-    {open ? totals.windows.map(period => {
+    {open ? windows.map(period => {
       const item = candidates.find(row => row.accountId === period.accountId)?.account;
       return <Pressable key={period.accountId} disabled={!item} accessibilityRole="button"
         onPress={() => select(period.accountId)} style={{ ...ui.row, borderTopColor: c.border, borderTopWidth: 1, paddingTop: 10 }}>
@@ -737,7 +739,11 @@ export function Stats({ host, thread: initialThread, width,jump }: {
     editRange(false)
   }
   const [scope,setScope]=useState<'all'|'main'|'subagent'>('all')
-  const [accountId,setAccountId]=useState<string|undefined>(jump?.account)
+  const [selectedAccount,setAccountId]=useState<string|undefined>(jump?.account)
+  const {data:dashboard,refetch:refreshAccounts}=useDashboard(host,undefined,60000,true)
+  const hiddenIds=hiddenAccountIds(dashboard)
+  const visibility=JSON.stringify([...hiddenIds].sort())
+  const accountId=selectedAccount && hiddenIds.includes(selectedAccount)?undefined:selectedAccount
   const [provider,setProvider]=useState<string>()
   const [model,setModel]=useState<string>()
   const [menu,setMenu]=useState<'provider'|'model'>()
@@ -756,6 +762,14 @@ export function Stats({ host, thread: initialThread, width,jump }: {
       }
     }
   },[jump,thread])
+  useLayoutEffect(()=>{
+    if (selectedAccount && !accountId) {
+      setAccountId(undefined)
+      setProvider(undefined)
+      setModel(undefined)
+      setMenu(undefined)
+    }
+  },[selectedAccount,accountId])
   const choose=setAccountId
   const range=accountId==='unknown'&&preferredRange==='weekly'?7:preferredRange
   const filters: Filters = {
@@ -763,10 +777,9 @@ export function Stats({ host, thread: initialThread, width,jump }: {
     range:typeof range==='object'?range:undefined,weekly:range==='weekly',provider,model,accountId,
     scope:scope==='all'?undefined:scope,
   }
-  const {data:dashboard,refetch:refreshAccounts}=useDashboard(host,undefined,60000,true)
   const accounts=dashboard?.accounts??[]
   const request=useStats(host,thread,true,{...filters,sort})
-  const frame=useLastResult(JSON.stringify([host,thread]),request.data,{filters,sort,range,scope,thread})
+  const frame=useLastResult(JSON.stringify([host,thread,visibility]),request.data,{filters,sort,range,scope,thread})
   const {data,retained}=frame
   const displayed=frame.params.filters
   const {c,base}=useTheme()
@@ -799,7 +812,7 @@ export function Stats({ host, thread: initialThread, width,jump }: {
     <AccountStrip dashboard={dashboard} selected={displayed.accountId} width={width} choose={choose}
       pending={busy&&displayed.accountId!==accountId?accountId??'all':undefined}/>
     <ScrollView ref={scroll} style={ui.grow} keyboardShouldPersistTaps="handled" contentContainerStyle={{paddingBottom:28}}>
-      {bill?<Session key={bill.threadId} record={bill} focus={bill.threadId} host={host}
+      {bill?<Session key={visibility+bill.threadId} record={bill} focus={bill.threadId} host={host}
         filters={displayed} prices={data?.prices} jump={jump}/>:null}
       <View style={{gap:14,paddingBottom:12}}>
         <View style={{...ui.wrap,justifyContent:'space-between'}}>
@@ -844,7 +857,7 @@ export function Stats({ host, thread: initialThread, width,jump }: {
         {data?.weekly && displayed.weekly?<Weekly key={displayed.accountId ?? "all"} host={host} data={dashboard} totals={data.weekly}
           select={choose} showUnknown={()=>choose('unknown')} calendar={()=>setRange(7)}/>:null}
         {data&&sessions.length?<Totals data={data} wide={width>=700} custom={!!displayed.range}/>:null}
-        {!displayed.range?<Activity host={host} filters={displayed} wide={width>=700}/>:null}
+        {!displayed.range?<Activity key={visibility} host={host} filters={displayed} wide={width>=700}/>:null}
         {data&&!sessions.length&&(!data.weekly||data.weekly.windows.length>0)?<Notice>{displayed.range||displayed.accountId||displayed.model||displayed.provider||displayed.scope
           ?t('scope.filteredEmpty'):t((displayed.days??0)<365?'scope.empty':'scope.emptyYear')}</Notice>:null}
         {data&&sessions.length?<>
@@ -863,7 +876,7 @@ export function Stats({ host, thread: initialThread, width,jump }: {
           </View>
         </>:null}
       </View>
-      {sessions.filter(item=>item!==bill).map(item=><Session key={item.threadId} record={item} focus={frame.params.thread} host={host}
+      {sessions.filter(item=>item!==bill).map(item=><Session key={visibility+item.threadId} record={item} focus={frame.params.thread} host={host}
         filters={displayed} prices={data?.prices}/>)}
     </ScrollView>
   </View>

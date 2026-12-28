@@ -362,6 +362,48 @@ test('filters and audit follow individual responses when the same thread changes
   assert.equal((await readAudit([root], { threadId: 'mixed', accountId: 'b' }, {}, owners)).items[0].input, 20)
 })
 
+test('hiding an owner filters mixed bills, model and provider choices, and leaves the original requests intact', async () => {
+  const {root,path}=await fixture()
+  const now=Date.now()
+  const owners=new Map<string,string>()
+  const sample=(thread:string,account:string,id:string,input:number,age:number)=>{
+    if (account) owners.set(createHash('sha256').update(id).digest('hex'),account)
+    const provider=account==='off'?'private-route':'visible-route'
+    return row('session_meta',{model_provider:provider},now-age)+row('token_usage_record',{
+      thread_id:thread,response_id:id,model:account==='off'?'private-model':'visible-model',usage:usage(input,2),
+    },now-age)
+  }
+  await writeFile(path('mixed'),sample('mixed','on','a',40,5000)+sample('mixed','off','b',120,4000)+
+    event('patch_apply_end',{success:true,changes:{'private-file.ts':{}}}))
+  await writeFile(path('hidden'),sample('hidden','off','c',200,3000))
+  await writeFile(path('unknown'),sample('unknown','','d',10,2000))
+  const prices={'visible-model':{input:1,cached:1,output:1},'private-model':{input:2,cached:2,output:2}}
+  const all=await readStats([root],'hidden',{},prices,owners)
+  const selection={owners,hidden:new Set(['off'])}
+  const view=await readStats([root],'hidden',{},prices,selection)
+  assert.equal(view.sessionCount,2)
+  assert.equal(view.requests,2)
+  assert.equal(view.input,50)
+  assert.equal(view.output,4)
+  assert.equal(view.cached,25)
+  assert.equal(view.cost,54/1e6)
+  assert.equal(view.daily.reduce((sum,d)=>sum+d.tokens,0),54)
+  assert.deepEqual(view.availableModels,['visible-model'])
+  assert.deepEqual(view.providers,['visible-route'])
+  assert.doesNotMatch(JSON.stringify(view),/private|hidden/)
+  assert.equal(view.sessions.find(s=>s.threadId==='mixed')?.updatedAt,now-5000)
+  const audit=await readAudit([root],{threadId:'mixed'},prices,selection)
+  assert.equal(audit.total,1)
+  assert.equal(audit.items[0].input,40)
+  assert.equal((await readStats([root],undefined,{accountId:'off'},prices,selection)).requests,0)
+  assert.equal((await readStats([root],undefined,{accountId:'unknown'},prices,selection)).input,10)
+  const custom=await readStats([root],undefined,{range:{from:now-6000,to:now-3500}},prices,selection)
+  assert.equal(custom.input,40)
+  assert.equal(custom.hourly?.reduce((sum,b)=>sum+b.tokens,0),42)
+  assert.equal((await readResponseIndex([root])).size,4)
+  assert.deepEqual(await readStats([root],'hidden',{},prices,owners),all)
+})
+
 test('applies long-context standard rates per response without persisting them as custom prices', async () => {
   const { root, path } = await fixture()
   const model = 'gpt-5.4'
@@ -431,6 +473,14 @@ test('weekly windows use independent account boundaries, exclude unowned and exp
   assert.equal(all.weekly?.windows.length, 2)
   assert.equal(all.weekly?.unassignedTokens, 102)
   assert.equal(all.weekly?.missingWindowTokens, 504)
+  const hidden = { owners,resets,hidden:new Set(['b','c']) }
+  const visible = await readStats([root],undefined,weekly,{},hidden)
+  assert.equal(visible.input,30)
+  assert.deepEqual(visible.weekly?.windows,one.weekly?.windows)
+  assert.equal(visible.weekly?.missingWindowTokens,302)
+  assert.equal(visible.weekly?.unassignedTokens,102)
+  assert.equal(visible.hourly?.[0].at,now-12*hour)
+  assert.equal((await readStats([root],undefined,{scope:'subagent'}, {},hidden)).sessionCount,0)
   assert.equal(all.hourly?.reduce((n, b) => n + b.tokens, 0), all.input + all.output)
   assert.equal(all.hourly?.[0].at, now - 72 * hour)
   assert.equal(all.hourly?.at(-1)?.end, now)

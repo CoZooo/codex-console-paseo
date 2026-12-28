@@ -9,7 +9,7 @@ import {validModel} from '../../shared/pricing.ts'
 import {object,rows,str,type Json} from '../accounts/auth.ts'
 import {opaqueId} from '../accounts/identity.ts'
 import {authHeaders} from '../quota.ts'
-import type {Directory} from '../routing.ts'
+import {isVisible,type Directory} from '../routing.ts'
 import {localGateway,systemProxy,viaProxy,readBody,type Proxy} from '../proxy.ts'
 import {makeBody,type Protocol} from './sample.ts'
 
@@ -165,7 +165,14 @@ export async function catalog(directory:Directory,signal:AbortSignal):Promise<Ca
   const [plus,magpie,snapshot,native]=await Promise.all([entries('codex-plus',signal),entries('magpie',signal),
     directory.snapshot({includeHistory:false}),
     read(join(modelRoot(),'models_cache.json')).catch(()=>({models:[]}))])
-  const items=[...plus,...magpie]
+  const visible = snapshot.accounts.filter(isVisible)
+  const hiddenPins = new Set<string>()
+  const visiblePins = new Set<string>()
+  for (const identity of snapshot.identities) {
+    const pins = visible.some(a=>a.id===identity.id) ? visiblePins : hiddenPins
+    for (const login of identity.credentials) if (login.fingerprintPin) pins.add(login.fingerprintPin)
+  }
+  const items=[...plus,...magpie.filter(({source})=>!hiddenPins.has(source.id)||visiblePins.has(source.id))]
   const models=new Set<string>()
   for (const item of rows(native.models)) {
     const slug=str(item.slug)
@@ -178,10 +185,10 @@ export async function catalog(directory:Directory,signal:AbortSignal):Promise<Ca
   }
   const subscriptions=[...models].sort()
   const efforts=catalogEfforts(rows(native.models))(subscriptions)
-  for (const a of snapshot.accounts) {
+  for (const a of visible) {
     if (a.kind!=='chatgpt'||!['ready','limited'].includes(a.status)) continue
     const label=a.note??a.label
-    const suffix=snapshot.accounts.some(o=>o.id!==a.id&&(o.note??o.label)===label)?' · '+(a.workspace||a.id.slice(-6)):''
+    const suffix=visible.some(o=>o.id!==a.id&&(o.note??o.label)===label)?' · '+(a.workspace||a.id.slice(-6)):''
     items.push({
       source:{kind:'subscription',id:a.id,name:'Codex · '+label+suffix,models:subscriptions,efforts},
       connect:model=>{

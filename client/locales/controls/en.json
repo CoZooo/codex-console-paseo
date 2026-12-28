@@ -32,6 +32,7 @@
     "missingProxy": "Turn on the system HTTPS proxy to refresh quotas.",
     "missingAccount": "The pinned account is unavailable. Pick another or restore automatic display.",
     "signIn": "Sign in, then scan for accounts in the console.",
+    "allHidden": "All accounts are hidden. Manage visibility in Accounts.",
     "pinCurrent": "Pin this account",
     "automatic": "Automatic display on",
     "restoreAuto": "Restore automatic display"

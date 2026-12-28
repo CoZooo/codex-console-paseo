@@ -6,6 +6,8 @@ export type Credential = {
   chatgptUserId?: string
   scope?: string
   gatewayIds?: string[]
+  poolExcluded?: boolean
+  fingerprintPin?: string
   current?: boolean
   quotaAt?: number
   source: Source
@@ -38,6 +40,8 @@ export type Account = {
   cooldownUntil?: number
   sourceStatus?: { source:Source; status:Account['status'] }[]
   excluded?: boolean
+  defaultHidden?: boolean
+  visibility?: 'show' | 'hide'
   windows: QuotaWindow[]
   status: 'ready' | 'expired' | 'unavailable' | 'limited' | 'disabled'
   updatedAt?: number
@@ -84,6 +88,8 @@ export type Weekly = {
 export type Dashboard = {
   resetHint?: ResetHint
   accounts: Account[]
+  hiddenAccounts?: Account[]
+  hiddenIds?: string[]
   issues: string[]
   proxy: string | null
   defaultId: string | null

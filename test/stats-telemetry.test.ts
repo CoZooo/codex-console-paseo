@@ -63,6 +63,30 @@ test('separates turn and request latency and deduplicates compaction notificatio
   assert.equal(filtered.context, undefined)
 })
 
+test('hidden requests cannot supply session speed, audit, compactions or health in a mixed thread',async()=>{
+  const {root,file}=await fixture()
+  await writeFile(file,[
+    event('task_started'),response('shown'),event('task_complete',{duration_ms:1600},1600),
+    event('task_started',{turn_id:'h'},2000),response('ignored',3000,{turn_id:'h',model:'hidden-model'}),
+    row('compacted',{compaction_response_id:'ignored'},3100),
+    event('task_complete',{turn_id:'h',error:{message:'error'},duration_ms:1500},3500),
+    event('token_count',{info:{last_token_usage:use,model_context_window:512}},3600),
+  ].join(''))
+  const owners=new Map([[createHash('sha256').update('ignored').digest('hex'),'excluded']])
+  const timings:Timings=new Map([['shown',{duration:1100,ttft:100,output:50,success:true}],['ignored',{duration:250,ttft:50,output:50,success:true}]])
+  const options={threadId:'thread',offset:0}
+  const view=await readTelemetry([root],options,timings,{owners,hidden:new Set(['excluded'])})
+  assert.equal(view.summary?.speed,50)
+  assert.equal(view.summary?.input,use.input_tokens)
+  assert.equal(view.summary?.requests,1)
+  assert.equal(view.audit.length,1)
+  assert.equal(view.recent.length,1)
+  assert.deepEqual(view.models.map(m=>[m.model,m.turns,m.failed]),[['test',1,0]])
+  assert.equal(view.compactions,0)
+  assert.equal(view.context,undefined)
+  assert.equal((await readTelemetry([root],options,timings,owners)).summary?.requests,2)
+})
+
 test('no per-request speed from turn duration or mismatched gateway counts', async () => {
   const { root, file } = await fixture()
   await writeFile(file, [

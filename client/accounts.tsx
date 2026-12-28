@@ -71,12 +71,63 @@ function IconAction({ icon, label, selected, onPress }: {
 
 type CardProps = { account: Account; data: Dashboard; actions: Actions; now: number; showUsage:(id:string)=>void };
 
+function VisibilitySwitch({ account, actions, visible, name }: {
+  account: Account; actions: Actions; visible: boolean; name?: string;
+}) {
+  const { t } = useTranslation(accountMessages);
+  const { c, small } = useTheme();
+  const { action, pending, run } = actions;
+  const busy = action?.type === "edit" && action.id === account.id && !!action.visibility;
+  return <Pressable accessibilityRole="switch" accessibilityLabel={name ? t("visibility.showAccount", { account: name }) : t("visibility.show")}
+    aria-checked={visible} accessibilityState={{ checked: visible, disabled: pending, busy }} disabled={pending}
+    onPress={() => run({ type: "edit", id: account.id, visibility: visible ? "hide" : "show" })}
+    style={{ ...ui.row, minHeight: 40, minWidth: 40, justifyContent: "flex-end", opacity: busy ? 0.55 : 1 }}>
+    {!name ? <Text style={{ ...ui.grow, fontSize: small, color: c.foreground }}>{t("visibility.show")}</Text> : null}
+    <View style={{ width: 34, padding: 3, borderRadius: 11, backgroundColor: visible ? c.accent : c.border,
+      alignItems: visible ? "flex-end" : "flex-start" }}>
+      <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: visible ? c.accentForeground : c.foregroundMuted }} />
+    </View>
+  </Pressable>;
+}
+
+function VisibilityList({ data, actions, compact }: { data: Dashboard; actions: Actions; compact: boolean }) {
+  const { t } = useTranslation(accountMessages);
+  const { c, small, base } = useTheme();
+  const { sources, planName } = useFormat();
+  const hidden = new Set(data.hiddenAccounts?.map(a => a.id));
+  const all = [...data.accounts, ...(data.hiddenAccounts ?? [])].sort((a, b) =>
+    (a.priority ?? Infinity) - (b.priority ?? Infinity) || a.id.localeCompare(b.id));
+  return <View style={{ ...ui.panel, borderColor: c.border, backgroundColor: c.surface1, gap: 0, paddingVertical: 4 }}>
+    {all.map((account, index) => {
+      const name = accountName(account, all);
+      const contact = account.email ?? account.label;
+      const source = account.sources.map(id => id === "codex-plus" && account.defaultHidden ?
+        t("visibility.sourceOff") : sources[id]).join(" / ");
+      const details = [!name.includes(contact) && contact, account.workspace && !name.includes(account.workspace) && account.workspace,
+        planName(account.plan), source].filter(Boolean).join(" · ");
+      const follow = <Button compact icon="Undo2" label={t("visibility.follow")} disabled={actions.pending || !account.visibility}
+        accessibilityLabel={t("visibility.followAccount", { account: name })}
+        onPress={() => actions.run({ type: "edit", id: account.id, visibility: "auto" })} />;
+      return <View key={account.id} style={{ ...ui.row, paddingVertical: 10, borderTopColor: c.border, borderTopWidth: index ? 1 : 0 }}>
+        <View style={{ ...ui.grow, gap: 4, alignItems: "flex-start" }}>
+          <Text selectable style={{ color: c.foreground, fontSize: base, fontWeight: "600" }}>{name}</Text>
+          <Text style={{ color: c.foregroundMuted, fontSize: small }}>{details}</Text>
+          {compact && account.visibility ? follow : null}
+        </View>
+        {!compact ? follow : null}
+        <VisibilitySwitch account={account} actions={actions} visible={!hidden.has(account.id)} name={name} />
+      </View>;
+    })}
+  </View>;
+}
+
 function AccountOptions({ account, data, actions }: CardProps) {
   const { t } = useTranslation(accountMessages);
   const { sources, statuses } = useFormat();
   const { c, small } = useTheme();
   const { run, pending, action } = actions;
   const { id, priority, kind } = account;
+  const total = data.accounts.length + (data.hiddenAccounts?.length ?? 0);
   const [draft, setDraft] = useState<string>();
   const shown = data.displayId === id;
   const changed = draft !== undefined && draft.trim() !== (account.note ?? "");
@@ -86,6 +137,7 @@ function AccountOptions({ account, data, actions }: CardProps) {
   };
   return (
     <View style={{ gap: 10, padding: 10, borderRadius: 8, backgroundColor: c.surface2 }}>
+      <VisibilitySwitch account={account} actions={actions} visible />
       <View style={ui.wrap}>
         <TextInput accessibilityLabel={t("note.label")} maxLength={40} placeholder={t("note.add")} value={draft ?? account.note ?? ""}
           editable={!pending} onChangeText={setDraft} autoCapitalize="none" autoCorrect={false}
@@ -95,11 +147,11 @@ function AccountOptions({ account, data, actions }: CardProps) {
         <Button compact label={changed && !draft.trim() ? t("note.clear") : t("note.save")}
           primary={changed} busy={editing && action.note !== undefined} disabled={!changed || pending} onPress={save} />
       </View>
-      {priority && data.accounts.length > 1 ? <View style={ui.wrap}>
-        <Text style={{ ...ui.num, color: c.foregroundMuted, fontSize: small }}>{t("account.priority", { position: priority, total: data.accounts.length })}</Text>
+      {priority && total > 1 ? <View style={ui.wrap}>
+        <Text style={{ ...ui.num, color: c.foregroundMuted, fontSize: small }}>{t("account.priority", { position: priority, total })}</Text>
         <Button compact label={t("action.moveUp")} icon="ArrowUp" disabled={pending || priority <= 1}
           onPress={() => run({ type: "edit", id, move: "up" })} />
-        <Button compact label={t("action.moveDown")} icon="ArrowDown" disabled={pending || priority >= data.accounts.length}
+        <Button compact label={t("action.moveDown")} icon="ArrowDown" disabled={pending || priority >= total}
           onPress={() => run({ type: "edit", id, move: "down" })} />
       </View> : null}
       <View style={ui.wrap}>
@@ -258,6 +310,7 @@ function EventLog({ data, refresh, busy }: { data: Dashboard; refresh: () => voi
   const { c, small, tiny } = useTheme();
   const [expanded, setExpanded] = useState(false);
   function name(id: string) {
+    if (data.hiddenIds?.includes(id)) return t("visibility.hidden");
     const found = data.accounts.find(a => a.id === id);
     return found ? accountName(found, data.accounts) : t("events.removed", { suffix: id.slice(-6) });
   }
@@ -295,10 +348,14 @@ export function Routing({ host, openAccounts, showUsage }: { host: string; openA
   const { run, pending, action, error } = actions;
   if (isPending) return <Pending />;
   if (!data) return <Button label={t("settings.retry")} onPress={() => void refetch()} />;
+  const hidden = (id?: string | null) => data.hiddenAccounts?.find(a => a.id === id);
   const fixed = data.accounts.find(a => a.id === data.defaultId);
+  const hiddenDefault = hidden(data.defaultId);
   const shown = displayed(data);
   const recommended = data.accounts.find(a => a.id === data.recommendedId);
-  const next = recommended ? t("settings.strategy.preferred", { account: accountName(recommended, data.accounts) }) : t("settings.strategy.none");
+  const next = recommended || hidden(data.recommendedId) ? t("settings.strategy.preferred", {
+    account: recommended ? accountName(recommended, data.accounts) : t("visibility.hidden"),
+  }) : t("settings.strategy.none");
   const panel = { ...ui.panel, borderColor: c.border, backgroundColor: c.surface1 };
   return (
     <ScrollView style={ui.grow} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14, paddingBottom: 24 }}>
@@ -307,7 +364,7 @@ export function Routing({ host, openAccounts, showUsage }: { host: string; openA
       {error ? <Notice warning>{error}</Notice> : null}
       <View style={panel}>
         <Setting first label={t("settings.sidebar.title")} detail={t(data.displayId ? "settings.sidebar.pinned" : "settings.sidebar.auto", {
-          account: shown ? accountName(shown, data.accounts) : t("settings.sidebar.unavailable"),
+          account: hidden(data.displayId) ? t("visibility.hidden") : shown ? accountName(shown, data.accounts) : t("settings.sidebar.unavailable"),
         })}>
           {data.displayId ? <Button compact label={t("settings.sidebar.reset")} disabled={pending}
             onPress={() => run({ type: "display", id: null })} /> : null}
@@ -335,13 +392,14 @@ export function Routing({ host, openAccounts, showUsage }: { host: string; openA
         </Setting>
         {data.enabled ? <>
           <Notice>{t("settings.independent.impact")}</Notice>
-          <Setting label={t("settings.default.title")} detail={data.defaultId ? (fixed ? accountName(fixed, data.accounts) : t("settings.default.removed")) :
+          <Setting label={t("settings.default.title")} detail={data.defaultId ? (fixed ? accountName(fixed, data.accounts) :
+            t(hiddenDefault ? "visibility.hidden" : "settings.default.removed")) :
             data.rotation ? t("settings.rotation.title") : t("settings.default.unset")}>
             {data.defaultId && data.rotation ? <Button label={t("action.autoDefault")} icon="Shuffle" compact disabled={pending}
               onPress={() => run({ type: "select", id: null })} /> : null}
             <Button label={t("settings.default.choose")} compact onPress={openAccounts} />
           </Setting>
-          {data.defaultId && fixed?.status !== "ready" ? <Notice warning>{t("settings.default.unavailable")}</Notice> : null}
+          {data.defaultId && (fixed ?? hiddenDefault)?.status !== "ready" ? <Notice warning>{t("settings.default.unavailable")}</Notice> : null}
           <Setting label={t("settings.rotation.title")} detail={t("settings.rotation.hint")}>
             <Button label={data.rotation ? t("settings.rotation.disable") : t("settings.rotation.enable")} icon="Shuffle" busy={action?.type === "rotation"}
               disabled={pending || (!data.rotation && !data.proxy)} onPress={() => run({ type: "rotation", rotation: !data.rotation })} />
@@ -372,11 +430,26 @@ export function Accounts({ host, width, compact, showUsage }: { host: string; wi
   const actions = useActions(host);
   const [source, setSource] = useState<Filter>("all");
   const [search, setSearch] = useState("");
+  const [managing, setManaging] = useState(false);
   const data = query.data;
   if (query.isPending) return <Pending />;
   if (!data) return <View style={{ gap: 12 }}>
     <Notice warning>{t("console.readFailed")}</Notice>
     <Button label={t("action.retry")} onPress={() => void query.refetch()} />
+  </View>;
+  const hidden = data.hiddenAccounts?.length ?? 0;
+  const manage = hidden ? t("visibility.manageHidden", { count: hidden }) : t("visibility.manage");
+  const error = actions.error || query.isError ? <Notice warning>{actions.error ?? t("console.refreshFailed")}</Notice> : null;
+  if (managing) return <View style={{ ...ui.grow, gap: 10 }}>
+    <View style={ui.row}>
+      <Text style={{ ...ui.grow, color: c.foreground, fontWeight: "600", fontSize: base }}>{manage}</Text>
+      <Button primary compact={compact} icon="Check" label={t("visibility.done")} onPress={() => setManaging(false)} />
+    </View>
+    <Text style={{ color: c.foregroundMuted, fontSize: small, lineHeight: small + 6 }}>{t("visibility.hint")}</Text>
+    {error}
+    <ScrollView style={ui.grow} contentContainerStyle={{ paddingBottom: 28 }}>
+      <VisibilityList data={data} actions={actions} compact={compact} />
+    </ScrollView>
   </View>;
   const needle = search.trim().toLowerCase();
   const matches = data.accounts.filter(a => [a.label, a.note, a.email, a.workspace, a.plan, planName(a.plan)].some(value => value?.toLowerCase().includes(needle)));
@@ -390,7 +463,7 @@ export function Accounts({ host, width, compact, showUsage }: { host: string; wi
     <ScrollView style={ui.grow} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 28, gap: 12 }}>
       <View style={{ gap: 14 }}>
         {data.issues.map((issue, i) => <Notice key={i} warning>{issue}</Notice>)}
-        {actions.error || query.isError ? <Notice warning>{actions.error ?? t("console.refreshFailed")}</Notice> : null}
+        {error}
         <View style={{ ...ui.wrap, justifyContent: "space-between" }}>
           <View style={{ ...ui.row, maxWidth: "100%" }}>
             <ProviderIcon provider="codex" size={28} color={c.foreground} />
@@ -402,6 +475,8 @@ export function Accounts({ host, width, compact, showUsage }: { host: string; wi
             </View>
           </View>
           <View style={{ ...ui.wrap, maxWidth: "100%" }}>
+            {data.accounts.length || hidden ? <Button compact={compact} icon="Eye" label={manage}
+              onPress={() => setManaging(true)} /> : null}
             <PriceLink compact={compact}/>
             <Button compact={compact} icon={compact ? undefined : "Scan"} label={t("action.rescan")} busy={query.isFetching && !pending} disabled={pending} onPress={() => void query.refetch()} />
             <Button compact={compact} icon={compact ? undefined : "RefreshCw"} label={t("action.refreshAll")} busy={action?.type === "refresh" && !action.id}
@@ -427,7 +502,7 @@ export function Accounts({ host, width, compact, showUsage }: { host: string; wi
       {!accounts.length?<View style={{ paddingVertical: 20, gap: 10, alignItems: "center" }}>
         <Icon name="Users" size={26} color={c.foregroundMuted} />
         <Text style={{ color: c.foregroundMuted, fontSize: base, textAlign: "center" }}>
-          {data.accounts.length ? t("console.noMatches") : t("console.noAccounts")}
+          {data.accounts.length ? t("console.noMatches") : t(hidden ? "visibility.allHidden" : "console.noAccounts")}
         </Text>
         {data.accounts.length ? <Button label={t("action.clearFilters")} onPress={() => { setSource("all"); setSearch(""); }} /> : null}
       </View>:null}

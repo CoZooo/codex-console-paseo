@@ -32,6 +32,7 @@
     "missingProxy": "请开启系统 HTTPS 代理后刷新额度。",
     "missingAccount": "展示账号已不可用，请重新选择或恢复自动展示。",
     "signIn": "请登录账号后在控制台重新扫描。",
+    "allHidden": "账号已全部隐藏，可在“账号”页管理显示。",
     "pinCurrent": "固定展示当前账号",
     "automatic": "已开启自动展示",
     "restoreAuto": "恢复自动展示"

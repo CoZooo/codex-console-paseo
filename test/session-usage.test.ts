@@ -52,6 +52,14 @@ test('session quota follows the selected route, independently of sidebar pinning
   assert.equal(scans,0)
   assert.equal((await source.discover({kind:'global'})).length,2)
   assert.equal(scans,1)
+  accounts[0].visibility='hide'
+  accounts[1].defaultHidden=true
+  assert.deepEqual(await source.discover({kind:'global'}),[])
+  identities.pop()
+  assert.deepEqual(await read('two/model'),[])
+  assert.equal((await source.fetch({id:plus.id})).status,'error')
+  accounts[1].visibility='show'
+  assert.deepEqual((await source.discover({kind:'global'})).map(a=>a.key),[pro.id])
 })
 
 test('only a matching full route can carry a previous request across an automatic selection',()=>{

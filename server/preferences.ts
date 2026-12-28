@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { policy, price, calibration } from '../shared/contracts.ts'
+import { accountVisibility, policy, price, calibration } from '../shared/contracts.ts'
 import { appearance,workflow } from '../shared/controls.ts'
 import { consolidatePrices } from '../shared/pricing.ts'
 
@@ -16,6 +16,7 @@ const schema = z.object({
   workflow:workflow.prefault({}),
   enabled: z.boolean(), rotation: z.boolean().default(false),
   excluded: z.array(accountId).default([]),
+  visibility:z.record(accountId,accountVisibility).default({}),
   defaultId: accountId.nullable(),
   displayId: accountId.nullable().default(null),
   order:z.array(accountId).default([]),

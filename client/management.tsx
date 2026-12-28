@@ -38,6 +38,19 @@ export function SessionManager({host,workspace,focus,navigation}:{
     setSearch('')
   },[workspace,focus])
   const [single,setSingle]=useState<{agentId:string;choice:string}>()
+  const hidden=dashboard.data?.hiddenIds
+  useLayoutEffect(()=>{
+    if (!hidden?.length) return
+    if (hidden.includes(filter)) {
+      setFilter('')
+      setSelected([])
+    }
+    if (hidden.includes(target)) {
+      setTarget('')
+      setSelected([])
+    }
+    if (single && hidden.includes(single.choice)) setSingle(undefined)
+  },[hidden,filter,target,single])
   const key=['codex-console',host,'roster']
   const query=useQuery({queryKey:key,queryFn:()=>list({}),staleTime:15_000,refetchInterval:15_000,enabled:useContext(PageVisible)})
   const invalidate=async()=>{
@@ -65,6 +78,7 @@ export function SessionManager({host,workspace,focus,navigation}:{
   const sessions=roster.sessions
   const locked=change.isPending||setDefault.isPending||launch.isPending
   const names=new Map(data.accounts.map(a=>[a.id,accountName(a,data.accounts)]))
+  for (const id of hidden??[]) names.set(id,t('hiddenAccount'))
   const name=(id:string)=>id==='auto'?t('automatic'):id==='gateway'?t('system'):id==='default'?t('inherit'):names.get(id)??t('unavailable')
   const items=data.accounts.filter(a=>a.status==='ready').map(a=>({label:name(a.id),value:a.id}))
   const options=[{label:t('inherit'),value:'default'},...(data.rotation?[{label:t('automatic'),value:'auto'}]:[]),...items]
@@ -94,8 +108,9 @@ export function SessionManager({host,workspace,focus,navigation}:{
         {current?<View style={{gap:8}}>
           <View style={ui.wrap}>
             <Text style={labelStyle}>{t('workspace')}</Text>
-            <Select title={t('workspace')} icon="Folders" value={current.choice} options={options}
-              onValueChange={({value})=>setDefault.mutate({workspaceId:current.id,choice:value})}/>
+            <Select title={t('workspace')} icon="Folders" value={current.choice}
+              options={hidden?.includes(current.choice) ? [{value:current.choice,label:t('hiddenAccount')},...options] : options}
+              onValueChange={({value})=>{if(value!==current.choice)setDefault.mutate({workspaceId:current.id,choice:value})}}/>
           </View>
           <Notice>{t('hint')}</Notice>
         </View>:null}

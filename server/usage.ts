@@ -8,7 +8,7 @@ import { rows, object } from './accounts/auth.ts'
 import type { Account, Identity } from '../shared/types.ts'
 import { quotaWindows } from '../shared/quota.ts'
 import { message, planName } from './messages.ts'
-import type { Directory } from './routing.ts'
+import { isVisible, type Directory } from './routing.ts'
 import type { Preferences } from './preferences.ts'
 
 const input=z.object({id:z.string().regex(/^[a-f0-9]{64}$/)}).strict()
@@ -93,14 +93,17 @@ export function usageSource(directory:Directory,settings:Preferences,refresh:(id
         directory.configure(await settings.read())
         visible=(await directory.snapshot()).accounts
       }
-      return visible.filter(a=>a.kind==='chatgpt').map(a=>({
+      return visible.filter(a=>a.kind==='chatgpt' && isVisible(a)).map(a=>({
         key:a.id,label:a.note || a.label,provider:'codex',harness:'Codex',input:{id:a.id},report:usageReport(a),
       }))
     },
     async fetch(value) {
       const {id}=input.parse(value)
+      directory.configure(await settings.read())
+      const current=(await directory.snapshot({includeHistory:false})).accounts.find(a=>a.id===id)
+      if (!current || !isVisible(current)) return usageReport(undefined)
       await refresh(id)
-      return usageReport((await directory.snapshot()).accounts.find(a=>a.id===id))
+      return usageReport((await directory.snapshot()).accounts.find(a=>a.id===id && isVisible(a)))
     },
   }
 }

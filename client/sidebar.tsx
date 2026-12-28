@@ -211,7 +211,7 @@ function Overview({ host, close, openScreen, width }: PluginPopoverProps & { wid
     {data?.displayId && !selected ? <Notice warning>{t("sidebar.missingAccount")}</Notice> : null}
     {actions.error ? <Notice warning>{actions.error}</Notice> : null}
     {isPending ? <ActivityIndicator color={c.foregroundMuted} /> : isError && !data ? null : !accounts.length ?
-      <Notice>{t("sidebar.signIn")}</Notice> :
+      <Notice>{t(data?.hiddenAccounts?.length ? "sidebar.allHidden" : "sidebar.signIn")}</Notice> :
       <ScrollView style={{ flexShrink: 1, maxHeight: 322 }}>{rows}</ScrollView>}
     {data && (accounts.length > 1 || !automatic) ?
       <View style={{ ...ui.row, borderTopWidth: 1, borderTopColor: c.border, paddingTop: 4 }}>

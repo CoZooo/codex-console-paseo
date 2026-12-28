@@ -60,7 +60,7 @@ function sampleOf(row: Bucket, threadId: string, timings: Timings, compacted: bo
 
 export async function readTelemetry(roots: string[], input: TelemetryInput,
   timings: Timings, owners?: Attribution): Promise<Telemetry> {
-  const { entries, matches, inRange, conflicts } = await windowFor(roots, input, owners)
+  const { entries, matches, inRange, conflicts, mixedThreads } = await windowFor(roots, input, owners)
   const models = new Map<string, Health>()
   const group = (raw: string) => {
     const model=reportModel(raw)
@@ -80,7 +80,8 @@ export async function readTelemetry(roots: string[], input: TelemetryInput,
   for (const { session, rollout, buckets } of entries) {
     if (input.threadId && input.threadId !== session.threadId) continue
     const selected = buckets.filter(matches)
-    const filtered = !!(input.weekly || input.accountId || input.provider || input.model)
+    const partial=mixedThreads.has(session.threadId)
+    const filtered = !!(partial || input.weekly || input.accountId || input.provider || input.model)
     if (input.threadId && !filtered && rollout.context && inRange(rollout.context.at)) {
       context = { ...rollout.context }
       categories = rollout.categories
@@ -93,7 +94,7 @@ export async function readTelemetry(roots: string[], input: TelemetryInput,
     }
     const eligible = (turn: Turn) => !!turn.model && !turn.mixed && (!input.model || reportModel(input.model) === reportModel(turn.model))
       && (!input.provider || input.provider === turn.provider)
-      && (turn.records ? turns.get(turn) === turn.records : !input.accountId && !input.weekly)
+      && (turn.records ? turns.get(turn) === turn.records : !partial && !input.accountId && !input.weekly)
     for (const turn of rollout.turns) {
       if (!turn.model || !turn.ended || !inRange(turn.ended) || !eligible(turn) || turn.success === undefined) continue
       const m = group(turn.model)

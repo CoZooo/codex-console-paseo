@@ -9,7 +9,7 @@ import { useContext, useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
 import type { SessionStat } from "../shared/types.ts";
-import { dashboardRpc, statsRpc } from "../shared/contracts.ts";
+import { statsRpc } from "../shared/contracts.ts";
 import { rosterRpc } from "../shared/controls.ts";
 import { reportModel } from "../shared/pricing.ts";
 import { recordedChildren, type Recorded } from "./agentHistory.ts";
@@ -310,14 +310,9 @@ export function Agents({ host, navigation, panel, showThread: onThread }: ListPr
     queryKey: ["codex-console", host.id, "roster"], queryFn: () => roster({}),
     staleTime: 15_000, refetchInterval: 30_000, enabled: enabled && (!panel || !!ids.size), retry: 1,
   });
-  const dashboard = useRpc(dashboardRpc);
   const agentId = panel?.params.agentId;
-  const parent = useQuery({
-    queryKey: ["codex-console", host.id, "accounts", agentId], queryFn: () => dashboard({agentId}),
-    select: data => data.threadId ?? null,
-    staleTime: 10_000, refetchInterval: 30_000, enabled: enabled && !!panel, retry: 1,
-  });
-  const parentThread = panel ? parent.data ?? undefined : family;
+  const parent = useDashboard(host.id, agentId, panel ? 30_000 : 60_000);
+  const parentThread = panel ? parent.data?.threadId : family;
   const showThread = panel
     ? (thread: string) => panel.openScreen({screenId: "console", params: {tab: "stats", thread}})
     : onThread;
@@ -357,9 +352,9 @@ export function Agents({ host, navigation, panel, showThread: onThread }: ListPr
       ListHeaderComponent={<View style={{ gap: 10, paddingBottom: 12, borderBottomColor: c.border, borderBottomWidth: 1 }}>
         <View style={ui.row}>
           <Text style={{ ...ui.grow, fontSize: small, color: c.foregroundMuted }}>{t("recorded.title")}</Text>
-          <Button compact icon="RefreshCw" label={t("art.refresh")} disabled={canRead && history.isFetching || !!panel && parent.isFetching}
+          <Button compact icon="RefreshCw" label={t("art.refresh")} disabled={canRead && history.isFetching || parent.isFetching}
             onPress={() => {
-              if (panel) void parent.refetch();
+              void parent.refetch();
               if (canRead) void history.refetch();
               if (!panel || ids.size) void owners.refetch();
             }} />

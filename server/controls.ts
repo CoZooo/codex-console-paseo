@@ -4,7 +4,7 @@ import { accountKey, pendingKey, workspaceKey, routeChoice, settingsRpc, workspa
 import { message } from './messages.ts'
 import type { Binding, Gateway } from './gateway.ts'
 import type { Preferences } from './preferences.ts'
-import type { Directory } from './routing.ts'
+import { isVisible, type Directory } from './routing.ts'
 import { reopenSessionRpc } from '../shared/switching.ts'
 import { systemProxy } from './proxy.ts'
 import { sessionAccount } from './usage.ts'
@@ -275,8 +275,10 @@ export class Controls {
   private async monitor() {
     const prefs=await this.settings.read()
     if(!prefs.workflow.notify||!prefs.enabled||this.closed) { this.recovered.clear();return }
+    this.directory.configure(prefs)
     const {accounts}=await this.directory.snapshot()
     for(const account of accounts) {
+      if(!isVisible(account)) {this.recovered.delete(account.id);continue}
       if (account.status==='limited') {
         const until=Math.max(account.cooldownUntil??0,...account.windows.filter(w=>w.used>=100).map(w=>w.resetAt??0))
         if (until) this.recovered.set(account.id,{since:this.recovered.get(account.id)?.since??Date.now(),until})

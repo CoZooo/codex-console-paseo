@@ -11,7 +11,7 @@ import { modelWindow, sessionAccount, usageSource } from './server/usage.ts'
 import { dashboardRpc, enableRpc, excludeRpc, refreshRpc, rotationRpc, selectRpc, statsRpc } from './shared/contracts.ts'
 import type { Dashboard } from './shared/types.ts'
 import { displayRpc, editRpc, policyRpc, auditRpc, priceRpc } from './shared/contracts.ts'
-import { Directory, shownAccount } from './server/routing.ts'
+import { Directory, hiddenAccountIds, isVisible, sidebarPin, shownAccount } from './server/routing.ts'
 import { History } from './server/capacity/index.ts'
 import { planKey } from './server/capacity/plans.ts'
 import { Gateway } from './server/gateway.ts'
@@ -37,7 +37,7 @@ export default function contribute(server: PluginServerContext) {
   const controls = new Controls(server,settings,gateway,directory)
   const resets = new ResetTracker(server,settings,async()=>{
     directory.configure(await settings.read())
-    return (await directory.snapshot({includeHistory:false})).accounts
+    return (await directory.snapshot({includeHistory:false})).accounts.filter(isVisible)
   })
   const stopResets = resets.register()
   const roots = [process.env.CODEX_HOME || join(homedir(),'.codex')]
@@ -93,19 +93,23 @@ export default function contribute(server: PluginServerContext) {
       const latest=entries.find(e=>e.session.threadId===threadId)?.buckets.at(-1)
       if (latest) sessionAccountId=sessionAccount(sessionModel??latest.model,identities,{model:latest.model,id:owner(latest)})
     }
+    const visible = accounts.filter(isVisible)
+    const hiddenAccounts = accounts.filter(a=>!isVisible(a))
+    const hiddenIds = hiddenAccountIds(accounts,prefs)
+    const hiddenSession = !!sessionAccountId && hiddenIds.has(sessionAccountId)
     return {
       defaultId:binding?.workspaceChoice===undefined ? prefs.defaultId : binding.workspaceChoice,
       enabled:prefs.enabled, rotation:prefs.rotation,
-      accounts, issues, proxy:proxy ? proxyHost(proxy) : null,resetHint:await resets.hint(),
-      displayId:prefs.displayId, shownId:shownAccount(accounts,prefs.displayId)?.id,
+      accounts:visible, hiddenAccounts, hiddenIds:[...hiddenIds].sort(), issues, proxy:proxy ? proxyHost(proxy) : null,resetHint:await resets.hint(),
+      displayId:sidebarPin(accounts,prefs.displayId), shownId:shownAccount(accounts,prefs.displayId)?.id,
       refreshMode:prefs.refreshMode,strategy:prefs.strategy,threshold:prefs.threshold,events:gateway.events,
       recommendedId:directory.candidates(accounts)[0]?.id,
       agentChoice:selected, activeId:binding?.active, managed:!!binding,
       pendingChoice:routeChoice.safeParse(agent?.metadata?.[pendingKey]).data,
       nativeContext:!!(agent?.lastUsage?.contextWindowMaxTokens && agent.lastUsage.contextWindowUsedTokens != null),
-      nativeUsed:typeof nativeUsed==='number' && nativeUsed>=0 && Number.isSafeInteger(nativeUsed)?nativeUsed:undefined,
-      nativeSize:typeof nativeSize==='number' && nativeSize>0 && Number.isSafeInteger(nativeSize)?nativeSize:undefined,
-      threadId,sessionAccountId,sessionModel,
+      nativeUsed:!hiddenSession && typeof nativeUsed==='number' && nativeUsed>=0 && Number.isSafeInteger(nativeUsed)?nativeUsed:undefined,
+      nativeSize:!hiddenSession && typeof nativeSize==='number' && nativeSize>0 && Number.isSafeInteger(nativeSize)?nativeSize:undefined,
+      threadId,sessionAccountId:visible.some(a=>a.id===sessionAccountId)?sessionAccountId:undefined,sessionModel,
       modelWindow:sessionModel?await modelWindow(sessionModel):undefined,
     }
   }
@@ -148,14 +152,23 @@ export default function contribute(server: PluginServerContext) {
     return dashboard(context)
   })
   server.handle(displayRpc, async ({id},context) => {
-    if (id && !shownAccount((await directory.snapshot()).accounts,id)) throw new Error(message('gone'))
+    directory.configure(await settings.read())
+    if (id && shownAccount((await directory.snapshot()).accounts,id)?.id!==id) throw new Error(message('gone'))
     await settings.update({displayId:id})
     return dashboard(context)
   })
-  server.handle(editRpc, async ({id,note,move,clearCooldown},context) => {
+  server.handle(editRpc, async ({id,note,move,clearCooldown,visibility},context) => {
     directory.configure(await settings.read())
-    const {accounts} = await directory.snapshot()
-    if (!accounts.some(a=>a.id===id)) throw new Error(message('removed'))
+    const {accounts} = await directory.snapshot({includeHistory:false})
+    const account = accounts.find(a=>a.id===id)
+    if (!account) throw new Error(message('removed'))
+    if (visibility) await settings.update(prefs => {
+      const next = {...prefs.visibility}
+      if (visibility==='auto') delete next[id]
+      else next[id]=visibility
+      const hide=!isVisible({...account,visibility:next[id]})
+      return {visibility:next,...(hide && prefs.displayId===id ? {displayId:null} : {})}
+    })
     if (clearCooldown) directory.clearCooldown(id)
     if (move || note !== undefined) await settings.update(prefs => {
       const notes = {...prefs.notes}
@@ -179,8 +192,9 @@ export default function contribute(server: PluginServerContext) {
   })
   server.handle(pricingRpc,async () => {
     const prefs=await settings.read()
-    const [stats] = await Promise.all([windowFor(roots,{}),directory.snapshot()])
-    const observed = [...(stats.availableModels??[]),...await history.models()]
+    const attribution=await usageAttribution(undefined,false,30,true)
+    const stats=await windowFor(roots,{},attribution)
+    const observed = [...stats.availableModels,...await history.models(attribution?.hidden)]
     const seen = new Set(observed.map(pricingKey))
     const names = new Map<string,Set<string>>()
     for(const name of [...Object.keys(standard),...observed,...Object.keys(prefs.prices)]) {
@@ -238,18 +252,21 @@ export default function contribute(server: PluginServerContext) {
     })
     return {ok:true}
   })
-  async function owners(accountId?:string,weekly?:boolean,days?:number) {
-    if (!accountId && !weekly) return
-    const {accounts,identities}=await directory.snapshot()
+  async function usageAttribution(accountId?:string,weekly?:boolean,days?:number,includeModels=false) {
+    const prefs=await settings.read()
+    directory.configure(prefs)
+    const {accounts,identities}=await directory.snapshot({includeHistory:false})
+    const hidden=hiddenAccountIds(accounts,prefs)
+    if (!accountId && !weekly && !hidden.size && !includeModels) return
+    if (accounts.length) await history.apply(accounts,identities,prefs.prices,prefs.calibrations)
     if(!weekly && (days??30)>30 && identities.length) await history.backfill(identities,roots)
     const owners=await history.attribution()
-    if(!weekly) return owners
-    const resets = new Map(accounts.flatMap(a=>a.weekly?.resetAt ? [[a.id,a.weekly.resetAt] as const] : []))
-    return {owners,resets}
+    const resets = weekly ? new Map(accounts.flatMap(a=>a.weekly?.resetAt ? [[a.id,a.weekly.resetAt] as const] : [])) : undefined
+    return {owners,resets,hidden}
   }
-  server.handle(auditRpc, async input => readAudit(roots,input,(await settings.read()).prices,await owners(input.accountId,input.weekly,attributionDays(input))))
+  server.handle(auditRpc, async input => readAudit(roots,input,(await settings.read()).prices,await usageAttribution(input.accountId,input.weekly,attributionDays(input))))
   server.handle(statsRpc, async ({threadId,...filters}) =>
-    readStats(roots,threadId,filters,(await settings.read()).prices,await owners(filters.accountId,filters.weekly,attributionDays(filters)),await readGatewayTimings()))
+    readStats(roots,threadId,filters,(await settings.read()).prices,await usageAttribution(filters.accountId,filters.weekly,attributionDays(filters)),await readGatewayTimings()))
 
   server.registerUsageSource(usageSource(directory,settings,async id=>{
     if (!await systemProxy()) throw new Error(message('enableProxy'))
@@ -257,11 +274,11 @@ export default function contribute(server: PluginServerContext) {
   }))
 
   const hooks = [
-    registerFingerprint(server,directory),
+    registerFingerprint(server,directory,settings),
     registerRadar(server,settings),
     registerDevices(server,directory,history),
     registerArtifacts(server),
-    registerTelemetry(server,owners,roots),
+    registerTelemetry(server,usageAttribution,roots),
     server.addHook('agent.open.before', async ({request},{paseo}) => {
       if (request.provider !== 'codex' || request.purpose === 'history') return
       const current = routeChoice.safeParse(request.metadata[key])

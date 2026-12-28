@@ -190,7 +190,9 @@ type Filters = {
 export function attributionDays({range,days}:Pick<Filters,'range'|'days'>,now=Date.now()) {
   return range ? (now-range.from>28*86400000 ? 365 : 28) : days
 }
-export type Attribution = Map<string, string> | { owners: Map<string, string>; resets: Map<string, number> }
+export type Attribution = Map<string, string> | {
+  owners: Map<string, string>; resets?: Map<string, number>; hidden?: ReadonlySet<string>
+}
 const week = 7 * 86_400_000
 const hashes = new WeakMap<Bucket, string>()
 type Prices = Record<string, Price>
@@ -263,10 +265,11 @@ export async function windowFor(roots: string[], filters: Filters, attribution?:
   const calendar = range && customCalendar(range, now)
   const owners = attribution instanceof Map ? attribution : attribution?.owners
   const resets = attribution instanceof Map ? undefined : attribution?.resets
+  const hidden = attribution instanceof Map ? undefined : attribution?.hidden
   const starts = new Map<string, number>()
   if (filters.weekly) {
     for (const [id, reset] of resets ?? []) {
-      if (!id || id === 'unknown' || (filters.accountId && filters.accountId !== id)) continue
+      if (!id || id === 'unknown' || hidden?.has(id) || (filters.accountId && filters.accountId !== id)) continue
       if (Number.isSafeInteger(reset) && reset > now && reset <= now + week) starts.set(id, reset - week)
     }
   }
@@ -284,8 +287,6 @@ export async function windowFor(roots: string[], filters: Filters, attribution?:
     summaries.set(key, summary)
   }
   const data = await summary.result
-  const entries = filters.scope ? data.entries.filter(({ session }) =>
-    filters.scope === 'subagent' ? !!session.parentId : !session.parentId) : data.entries
   const since = length || range ? undefined : now - 24 * 3_600_000
   const earliest = range?.from ?? (filters.weekly ? Math.min(now, ...starts.values()) : since)
   const days = calendar?.days ?? (earliest === undefined ? data.days.slice(-length) : data.days.filter(day => day >= localDay(earliest)))
@@ -299,6 +300,32 @@ export async function windowFor(roots: string[], filters: Filters, attribution?:
     }
     return owners.get(hash) || 'unknown'
   }
+  const visible = (bucket: Bucket) => !hidden?.size || !hidden.has(owner(bucket))
+  let entries=data.entries
+  let {availableModels,providers}=data
+  const mixedThreads=new Set<string>()
+  if (hidden?.size) {
+    // 按响应筛选，保留原始归属与共享缓存，以便重新显示时恢复同一份历史。
+    const models=new Set<string>()
+    const sources=new Set<string>()
+    entries=[]
+    for (const entry of data.entries) {
+      const buckets=entry.buckets.filter(visible)
+      const mixed=buckets.length!==entry.buckets.length
+      if (mixed && !buckets.length) continue
+      if (mixed) mixedThreads.add(entry.session.threadId)
+      if (!mixed && entry.session.provider) sources.add(entry.session.provider)
+      for (const bucket of buckets) {
+        models.add(bucket.model)
+        if (bucket.provider) sources.add(bucket.provider)
+      }
+      entries.push(mixed ? {...entry,buckets} : entry)
+    }
+    availableModels=[...models].sort()
+    providers=[...sources].sort()
+  }
+  if (filters.scope) entries=entries.filter(({session})=>
+    filters.scope==='subagent' ? !!session.parentId : !session.parentId)
   const owns = (bucket: Bucket) => {
     if (!filters.accountId && !filters.weekly) return true
     const id = owner(bucket)
@@ -313,7 +340,7 @@ export async function windowFor(roots: string[], filters: Filters, attribution?:
   const matches = (bucket: Bucket) => (range ? inRange(bucket.updatedAt) : bucket.day >= days[0] && bucket.updatedAt <= now
     && (since === undefined || bucket.updatedAt > since))
     && accepts(bucket) && owns(bucket)
-  return { ...data, entries, days, matches, since, owns, inRange, now, starts, owner, accepts, earliest, calendar }
+  return { ...data, entries, availableModels, providers, mixedThreads, visible, days, matches, since, owns, inRange, now, starts, owner, accepts, earliest, calendar }
 }
 
 export async function readAudit(roots: string[], options: Filters & { threadId: string; offset?: number },
@@ -380,7 +407,7 @@ type SessionFilters = Filters & {parentThread?:string;sessionOffset?:number;sess
 export async function readStats(roots: string[], threadId?: string, filters: SessionFilters = {}, overrides: Prices = {},
   owners?: Attribution, timings?: Timings): Promise<UsageStats> {
   const prices = consolidatePrices(overrides)
-  const { files, entries, days, availableModels, providers, matches, since, owns, now, starts, owner, accepts, earliest, conflicts, calendar, inRange } =
+  const { files, entries, days, availableModels, providers, mixedThreads, visible, matches, since, owns, now, starts, owner, accepts, earliest, conflicts, calendar, inRange } =
     await windowFor(roots, filters, owners)
   const weekly = filters.weekly ? {
     windows: [...starts].map(([accountId, start]) => ({ accountId, start, resetAt: start + week })),
@@ -399,7 +426,8 @@ export async function readStats(roots: string[], threadId?: string, filters: Ses
   const search = filters.sessionSearch?.trim().toLowerCase()
   for (const { session, buckets, rollout } of entries) {
     if (filters.parentThread && session.parentId !== filters.parentThread) continue
-    if (search && ![session.threadId,session.parentId,session.model].some(field => field?.toLowerCase().includes(search))) continue
+    const partial=mixedThreads.has(session.threadId)
+    if (search && ![session.threadId,session.parentId,partial ? buckets.at(-1)?.model : session.model].some(field => field?.toLowerCase().includes(search))) continue
     const view = { ...session, requests: 0 }
     const compacted = new Set(rollout.compactions.map(c => c.responseId))
     let latest: Bucket | undefined
@@ -437,10 +465,10 @@ export async function readStats(roots: string[], threadId?: string, filters: Ses
       add(view, bucket)
       add(totals, bucket)
     }
-    if (!latest && (calendar || weekly || filters.accountId || filters.model || filters.provider || !daily.has(localDay(session.updatedAt))
+    if (!latest && (partial || calendar || weekly || filters.accountId || filters.model || filters.provider || !daily.has(localDay(session.updatedAt))
       || (since !== undefined && session.updatedAt <= since))) continue
-    if (latest && (calendar || weekly || filters.accountId || filters.model || filters.provider)) {
-      const mixed = calendar && (!inRange(session.updatedAt) || buckets.some(bucket=>!inRange(bucket.updatedAt)))
+    if (latest && (partial || calendar || weekly || filters.accountId || filters.model || filters.provider)) {
+      const mixed = partial || calendar && (!inRange(session.updatedAt) || buckets.some(bucket=>!inRange(bucket.updatedAt)))
         || (weekly || filters.accountId) && buckets.some(bucket => !owns(bucket))
       if (mixed) view.files = []
       if (mixed || session.model !== latest.model || session.provider !== latest.provider) {
@@ -458,7 +486,7 @@ export async function readStats(roots: string[], threadId?: string, filters: Ses
     && !filters.parentThread && !search ? files.get(threadId) : undefined
   if (file && !sessions.some(s => s.threadId === threadId)) {
     const old = await readFile(file)
-    if (old?.session.updatedAt) sessions.push({ ...old.session, files: [...old.session.files] })
+    if (old?.session.updatedAt && Array.from(old.buckets()).every(visible)) sessions.push({ ...old.session, files: [...old.session.files] })
   }
   const rank = (s: SessionStat) => threadId && s.threadId === threadId ? 0 : threadId && s.parentId === threadId ? 1 : 2
   sessions.sort((a, b) => {

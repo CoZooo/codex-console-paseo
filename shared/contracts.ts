@@ -8,6 +8,7 @@ const target = z.object({agentId: id.optional()})
 const window = z.object({ minutes: z.number(), used: z.number(), resetAt: z.number().nullable() })
 const source = z.enum(['codex', 'codex-plus', 'magpie'])
 const status = z.enum(['ready', 'expired', 'unavailable', 'limited', 'disabled'])
+export const accountVisibility = z.enum(['show','hide'])
 export const policy = {
   refreshMode: z.enum(['manual','shown','all']),
   strategy: z.enum(['balance','reset','priority']),
@@ -54,6 +55,7 @@ const account = z.object({
   sources: z.array(source), note:z.string().optional(), priority:z.number().optional(),
   sourceStatus:z.array(z.object({source,status})).optional(), cooldownUntil:z.number().optional(),
   excluded: z.boolean().optional(),
+  defaultHidden:z.boolean().optional(), visibility:accountVisibility.optional(),
   windows: z.array(window), status,
   updatedAt: z.number().optional(), error: z.string().optional(),
 })
@@ -61,7 +63,8 @@ const output = z.object({
   resetHint:resetHint.optional(),
   ...policy, displayId:id.nullable(), shownId:id.optional(),
   events:z.array(z.object({time:z.number(),agent:id,from:id.optional(),to:id.optional(),reason:z.string()})),
-  accounts: z.array(account), issues: z.array(z.string()), proxy: z.string().nullable(),
+  accounts: z.array(account), hiddenAccounts:z.array(account).optional(), hiddenIds:z.array(id).optional(),
+  issues: z.array(z.string()), proxy: z.string().nullable(),
   defaultId: id.nullable(), agentChoice: id.nullable().optional(), activeId: id.optional(),
   pendingChoice:id.optional(),
   threadId: id.optional(), recommendedId: id.optional(), enabled: z.boolean(),
@@ -84,7 +87,7 @@ export const excludeRpc = defineRpc({name: 'console.exclude', input: z.object({i
 export const displayRpc = defineRpc({name:'console.display',input:z.object({id:id.nullable()}),output})
 export const editRpc = defineRpc({name:'console.edit',input:z.object({
   id, note:z.string().trim().max(40).optional(), move:z.enum(['up','down']).optional(),
-  clearCooldown:z.boolean().optional(),
+  clearCooldown:z.boolean().optional(),visibility:accountVisibility.or(z.literal('auto')).optional(),
 }),output})
 export const policyRpc = defineRpc({name:'console.policy',input:z.object(policy).partial(),output})
 export const priceRpc = defineRpc({

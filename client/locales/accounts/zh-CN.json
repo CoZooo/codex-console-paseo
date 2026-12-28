@@ -11,6 +11,19 @@
     "noMatches": "没有符合条件的账号",
     "noAccounts": "在 Codex、Codex++ 或 Magpie 登录后，重新扫描账号。"
   },
+  "visibility": {
+    "manage": "管理显示",
+    "manageHidden": "管理显示 · 已隐藏 {{count}}",
+    "done": "完成",
+    "show": "显示此账号",
+    "showAccount": "显示账号 {{account}}",
+    "follow": "跟随来源",
+    "followAccount": "让 {{account}} 跟随来源",
+    "sourceOff": "未加入 Codex++ 账号池",
+    "hint": "隐藏后，该账号的用量不计入汇总。恢复显示可查看历史用量，自动轮换不受影响。",
+    "hidden": "已隐藏的账号",
+    "allHidden": "所有账号均已隐藏，可在“管理显示”中恢复。"
+  },
   "action": {
     "usage": "查看用量",
     "usageFor": "查看 {{account}} 的用量",

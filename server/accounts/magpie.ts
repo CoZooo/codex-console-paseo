@@ -1,6 +1,7 @@
 import type { Credential, QuotaWindow } from '../../shared/types.ts'
 import { quotaWindows } from '../../shared/quota.ts'
 import { object, rows, sameLogin, str, subscription, type Json } from './auth.ts'
+import { opaqueId } from './identity.ts'
 
 function windows(record: Json, now: number): QuotaWindow[] {
   const quota = object(record.quota)
@@ -35,6 +36,7 @@ export function magpie(logins: Json[], quotas: Json, providers: Json[], now: num
     if (!login) return []
     if (entry.on !== true && !sameLogin(login, current)) return []
     if (id) login.gatewayIds = [id]
+    if (user) login.fingerprintPin = opaqueId('magpie','codex',user)
     login.plan ??= str(entry.plan)
     if (!login.email || !user?.includes(login.email)) login.label ??= user
     const key = user?.toLowerCase()

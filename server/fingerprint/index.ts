@@ -5,6 +5,7 @@ import {
   type Job,type Result,type Sample,
 } from '../../shared/fingerprint.ts'
 import type {Directory} from '../routing.ts'
+import type {Preferences} from '../preferences.ts'
 import {FingerprintBank} from './bank.ts'
 import {generateChallenges,parseNumbers,type Detector} from './core.ts'
 import {FingerprintHistory,summarize} from './history.ts'
@@ -297,8 +298,11 @@ export class Fingerprints {
   dispose() {this.stop.abort()}
 }
 
-export function registerFingerprint(server:PluginServerContext,directory:Directory) {
-  const jobs=new Fingerprints(new FingerprintBank(),signal=>catalog(directory,signal))
+export function registerFingerprint(server:PluginServerContext,directory:Directory,settings:Preferences) {
+  const jobs=new Fingerprints(new FingerprintBank(),async signal=>{
+    directory.configure(await settings.read())
+    return catalog(directory,signal)
+  })
   server.handle(fingerprintRpc,cmd=>jobs.handle(cmd))
   return ()=>jobs.dispose()
 }

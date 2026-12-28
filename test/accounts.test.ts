@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { discover, groupAccounts } from '../server/accounts/index.ts'
 import { matchesSource } from '../shared/identity.ts'
+import { Directory, isVisible, shownAccount } from '../server/routing.ts'
 import type { Credential } from '../shared/types.ts'
 
 const now = Date.UTC(2026, 11, 26)
@@ -95,6 +96,49 @@ test('linked Codex++ profiles use the pointed settings, never stale or virtual i
     ] },
   })
   assert.deepEqual(credentials.map(c => [c.userId, c.gatewayIds]), [['right', ['provider']]])
+})
+
+test('Codex++ pool exclusions follow full routes without masking a second source or changing rotation', async t => {
+  t.mock.method(Date,'now',()=>now)
+  const relay = {id:'p',relayMode:'official',authContents:JSON.stringify(login('u','team')),
+    accounts:[{id:'other',authContents:JSON.stringify(login('u','personal'))}]}
+  const load = async (poolExclude:string[], shared=false) => {
+    const {credentials} = await fixture({
+      '/fixture/.codex-session-delete/gateway.json': {providers:[{enabled:true,relay}],bindings:{codex:{poolExclude}}},
+      '/fixture/.config/magpie/logins.json': shared ? [{agent:'codex',user:email,on:true,auth:login('u','team')}] : [],
+    })
+    const directory=new Directory(async()=>({credentials,issues:[]}))
+    const {accounts,identities}=await directory.snapshot()
+    assert.equal(identities.length,2)
+    assert.equal(directory.candidates(accounts).length,2)
+    return accounts
+  }
+  const initial=await load([])
+  const partial=await load(['p~other'])
+  assert.deepEqual(partial.filter(isVisible).map(a=>a.id),[initial[0].id])
+  assert.equal(shownAccount(partial,initial[1].id)?.id,initial[0].id)
+  const hidden=await load(['p'])
+  assert.deepEqual(hidden.filter(isVisible),[])
+  assert.equal(shownAccount(hidden,null),undefined)
+  const merged=await load(['p'],true)
+  assert.deepEqual(merged.filter(isVisible).map(a=>a.id),[initial[0].id])
+  assert.deepEqual(merged[0].sources,['magpie'])
+  assert.equal(matchesSource(merged[0],'codex-plus'),false)
+})
+
+test('disabled linked providers and credential slots cannot return through the active profile',async()=>{
+  const profile={id:'linked',relayMode:'official',authContents:JSON.stringify(login('u','team'))}
+  for(const provider of [
+    {disabled:true,relay:profile},
+    {linkedCodexRelay:'linked',relay:{id:'route',enabled:false}},
+    {linkedCodexRelay:'linked',credentials:{settings:{official:{enabled:false}}}},
+  ]) {
+    const {credentials}=await fixture({
+      '/fixture/.codex-session-delete/settings.json':{relayProfiles:[profile],relayProfilesEnabled:true,activeRelayId:'linked'},
+      '/fixture/.codex-session-delete/gateway.json':{providers:[provider]},
+    })
+    assert.deepEqual(credentials,[])
+  }
 })
 
 test('Magpie reads enabled logins and live window spans without contacting its gateway', async () => {

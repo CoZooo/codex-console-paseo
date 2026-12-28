@@ -54,9 +54,9 @@ export class History {
     }
   }
 
-  async models() {
+  async models(hidden?:ReadonlySet<string>) {
     const evidence = await this.current?.reading
-    return new Set(evidence?.requests.map(row=>row.model))
+    return new Set(evidence?.requests.filter(row=>!hidden?.has(row.id)).map(row=>row.model))
   }
 
   observe(evidence:Evidence) {

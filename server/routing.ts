@@ -14,9 +14,25 @@ function live(w: QuotaWindow) {
   return !w.resetAt || w.resetAt > Date.now()
 }
 
+export function isVisible(account:Account) {
+  return account.visibility ? account.visibility === 'show' : !account.defaultHidden
+}
+
+export function hiddenAccountIds(accounts:Account[],prefs:Settings) {
+  // 暂时不在来源目录中的账号也可能在历史账单里。
+  const ids = new Set(Object.keys(prefs.visibility).filter(id=>prefs.visibility[id]==='hide'))
+  for (const account of accounts) if (!isVisible(account)) ids.add(account.id)
+  return ids
+}
+
+export function sidebarPin(accounts:Account[], displayId:string|null) {
+  return displayId && accounts.some(a=>a.id===displayId && !isVisible(a)) ? null : displayId
+}
+
 export function shownAccount(accounts:Account[], displayId:string|null) {
-  const subscriptions = accounts.filter(a => a.kind === 'chatgpt')
-  if (displayId) return subscriptions.find(a => a.id === displayId)
+  const subscriptions = accounts.filter(a => a.kind === 'chatgpt' && isVisible(a))
+  const pin = sidebarPin(accounts,displayId)
+  if (pin) return subscriptions.find(a => a.id === pin)
   const usable = subscriptions.filter(a => a.status === 'ready' || a.status === 'limited')
   return usable.find(a => a.sources.includes('codex') && a.windows.length)
     ?? usable.find(a => a.windows.length) ?? usable[0] ?? subscriptions[0]
@@ -94,6 +110,8 @@ export class Directory {
 
   describe(identity: Identity): Account {
     const { id, credentials } = identity
+    const inPool = credentials.filter(c=>!c.poolExcluded)
+    const sources = [...new Set((inPool.length ? inPool : credentials).map(c=>c.source))]
     const candidate = this.grants(identity)[0]
     const first = candidate ?? credentials[0]
     const info = this.readings.get(id)
@@ -114,11 +132,11 @@ export class Directory {
       id, email, excluded: this.excluded.has(id), kind: first.kind, plan,
       label: email ?? first.label ?? ('Codex · ' + id.slice(0,6)),
       workspace: first.kind === 'chatgpt' ? workspace ?? first.workspaceId?.slice(-8) : undefined,
-      sources: [...new Set(credentials.map(c => c.source))],
+      sources, defaultHidden: !inPool.length, visibility:this.prefs?.visibility?.[id],
       windows, status, updatedAt: fresh ? info?.updatedAt : cached.length ? cache?.quotaAt : undefined,
       note:this.prefs?.notes[id],
       cooldownUntil:info?.blockedUntil && info.blockedUntil>Date.now() ? info.blockedUntil : undefined,
-      sourceStatus:[...new Set(credentials.map(c=>c.source))].map(source=>{
+      sourceStatus:sources.map(source=>{
         const scoped = credentials.filter(c => c.source === source)
         const granted = this.grants({id,credentials:scoped}).length > 0
         return {source,status:granted ? status : scoped.every(c=>c.disabled) ? 'disabled' : 'expired'}
@@ -163,8 +181,9 @@ export class Directory {
   }
 
   async refresh(id?: string) {
-    const {identities} = await this.snapshot()
-    const queue = identities.filter(i => (!id || id === i.id) && i.credentials[0].kind === 'chatgpt')
+    const {identities,accounts} = await this.snapshot()
+    const visible = new Set(accounts.filter(isVisible).map(a=>a.id))
+    const queue = identities.filter(i => (id ? id === i.id : visible.has(i.id)) && i.credentials[0].kind === 'chatgpt')
     const worker = async () => {
       let item
       while ((item = queue.shift())) await this.refreshOne(item)

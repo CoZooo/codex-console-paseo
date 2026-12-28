@@ -1,5 +1,5 @@
 import {
-  useAgent, useAgents, useComposer, useComposers, type PluginClientContext, type PluginComposerItemProps, type PluginComposerPillItemProps,
+  useAgent, useAgents, useComposer, useComposers, useTranslation, type PluginClientContext, type PluginComposerItemProps, type PluginComposerPillItemProps,
   type PluginComposerPillPopoverProps,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, Icon, ScrollView, Select, useToast } from "@getpaseo/plugin/client/ui";
@@ -13,21 +13,24 @@ import { useAppearance } from "./appearance.tsx";
 import { useActions, useDashboard, useStats } from "./data.ts";
 import { accountName, useFormat } from "./format.ts";
 import { useControls } from "./controlMessages.ts";
+import { accountMessages } from "./accountMessages.ts";
 import { Button, ConsoleTheme, Notice, ui, useTheme } from "./ui.tsx";
 export { Sidebar } from "./sidebar.tsx";
 
 function useOptions(data: Dashboard | undefined, scope: "draft" | "agent") {
   const { t } = useControls();
+  const { t: accountText } = useTranslation(accountMessages);
   const { sources, shortQuota, planName } = useFormat();
   if (!data) return { choices: [], selected: undefined };
   const now = Date.now();
   const label = (id?: string | null) => {
+    if (id && data.hiddenIds?.includes(id)) return accountText("visibility.hidden");
     const account = data.accounts.find(a => a.id === id);
     return account && accountName(account, data.accounts);
   };
   const active = data.agentChoice;
   const automatic = data.enabled && data.rotation && data.recommendedId;
-  const canUseDefault = scope==="draft" || (data.defaultId ? data.accounts.some(a => a.id === data.defaultId && a.status === "ready") : automatic);
+  const canUseDefault = scope==="draft" || (data.defaultId ? [...data.accounts,...(data.hiddenAccounts??[])].some(a => a.id === data.defaultId && a.status === "ready") : automatic);
   const choices = [
     {
       value: "gateway", label: t(scope === "draft" ? "choice.original" : "choice.restore"),

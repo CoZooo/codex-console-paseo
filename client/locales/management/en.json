@@ -42,6 +42,7 @@
     "applied": "Session reopened."
   },
   "unavailable": "Unavailable",
+  "hiddenAccount": "Hidden account",
   "filterAccount": "Filter by account",
   "go": "Open session",
   "shortcut": "Manage workspace accounts",

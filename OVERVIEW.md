@@ -10,6 +10,8 @@ On a phone, connect to the same host and tap **Codex Console** at the top of the
 
 In **Accounts**, filter by sign-in source and choose **Show in sidebar** to see an account’s remaining quota. Pro and Business Premium show the weekly limit only. Plus and Business Standard have both five-hour and weekly limits. Pinning an account does not switch your sessions. If a subscription is missing, check that the app saved your ChatGPT sign-in to a local file. An API key or a sign-in stored only in Keychain does not provide subscription limits.
 
+Use **Accounts → Manage visibility** to hide or restore accounts. Accounts excluded from the Codex++ pool are hidden by default unless another source is active. Choose **Follow source** to restore automatic visibility. Totals, charts and session bills exclude hidden accounts. Show an account again to see its past usage and costs. Rotation is unchanged.
+
 You can view local usage without a proxy. Live quota checks and choosing a subscription for a session require a manual HTTPS proxy in the host’s macOS network settings. If the proxy is unavailable, those requests stop. Quota refresh is manual by default. In **Settings**, you can refresh the sidebar account or all subscriptions every 15 minutes.
 
 ## Review weekly usage

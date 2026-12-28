@@ -1,7 +1,7 @@
 import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { messages } from "./messages.ts";
 import { displayRpc, editRpc, policyRpc } from "../shared/contracts.ts";
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { dashboardRpc, enableRpc, excludeRpc, refreshRpc, rotationRpc, selectRpc, statsRpc } from "../shared/contracts.ts";
 import type { Dashboard } from "../shared/types.ts";
 import type { UsageRange } from "../shared/usageRange.ts";
@@ -15,6 +15,7 @@ export function useLastResult<T, P>(scope:string, data:T|undefined, params:P) {
   const last=useRef<{scope:string;data:T;params:P}|null>(null)
   useLayoutEffect(()=>{
     if(data!==undefined) last.current={scope,data,params}
+    else if(last.current?.scope!==scope) last.current=null
   },[scope,data,params])
   const prior=last.current
   if(data===undefined && prior?.scope===scope) return {...prior,retained:true}
@@ -23,8 +24,44 @@ export function useLastResult<T, P>(scope:string, data:T|undefined, params:P) {
 
 const dashboardKey = (host: string) => ["codex-console", host, "accounts"] as const;
 
+export function hiddenAccountIds(data?:Dashboard) {
+  return data?.hiddenIds ?? data?.hiddenAccounts?.map(a=>a.id) ?? []
+}
+
+function syncVisibility(cache: QueryClient, host: string, data: Dashboard, current?: readonly unknown[]) {
+  const key = dashboardKey(host)
+  const hidden = new Set(hiddenAccountIds(data))
+  const changed = cache.getQueriesData<Dashboard>({queryKey:key}).some(([,old])=>{
+    if(!old) return false
+    const ids = hiddenAccountIds(old)
+    return ids.length!==hidden.size || ids.some(id=>!hidden.has(id))
+  })
+  if (!changed) return false
+
+  // 已访问的标签仍保留查询；仅标记过期会在下次打开时先显示隐藏前的数字。
+  void cache.resetQueries({queryKey:["codex-console",host],predicate:({queryKey:k})=>
+    ["stats","audit","telemetry","children","pricing"].includes(String(k[2])) || (k[2]==="fingerprint" && k[3]==="catalog")})
+  const others = {queryKey:key,predicate:(query:{queryKey:readonly unknown[]})=>query.queryKey!==current}
+  void cache.cancelQueries(others)
+  cache.setQueriesData<Dashboard>(others,previous=>{
+    if (!previous) return previous
+    const prior = new Map(previous.accounts.map(a=>[a.id,a.weekly]))
+    const hideSession = previous.sessionAccountId && hidden.has(previous.sessionAccountId)
+    return {...previous,displayId:data.displayId,shownId:data.shownId,
+      ...(hideSession ? {sessionAccountId:undefined,nativeUsed:undefined,nativeSize:undefined} : {}),
+      accounts:data.accounts.map(a=>{
+        const week=prior.get(a.id)
+        return week?.trend && week.resetAt===a.weekly?.resetAt ? {...a,weekly:{...a.weekly,trend:week.trend}} : a
+      }),hiddenAccounts:data.hiddenAccounts,hiddenIds:data.hiddenIds}
+  })
+  if (current) void cache.invalidateQueries({queryKey:key,predicate:q=>q.queryKey!==current &&
+    (q.state.data===undefined || q.queryKey[3]!=null || q.queryKey[4]!=null)})
+  return true
+}
+
 export function useDashboard(host: string, agentId?: string, interval: number | false = false, includeTrend = false, model?: string | null) {
   const read = useRpc(dashboardRpc);
+  const cache = useQueryClient()
   const visible = useContext(PageVisible)
   const { t } = useTranslation(messages);
   function translate(value: string) {
@@ -35,7 +72,11 @@ export function useDashboard(host: string, agentId?: string, interval: number | 
   return useQuery({
     queryKey: model ? [...dashboardKey(host), agentId, "model", model] :
       includeTrend ? [...dashboardKey(host), agentId, "weekly"] : [...dashboardKey(host), agentId],
-    queryFn: () => read({ agentId, includeTrend, model:model || undefined }),
+    queryFn: async ({queryKey,signal}) => {
+      const data = await read({ agentId, includeTrend, model:model || undefined })
+      if (!signal.aborted) syncVisibility(cache,host,data,queryKey)
+      return data
+    },
     select: (data):Dashboard => ({
       ...data,
       accounts:data.accounts.map(account => ({
@@ -56,7 +97,7 @@ export function useDashboard(host: string, agentId?: string, interval: number | 
 
 type Action =
   | { type:"display"; id:string|null }
-  | { type:"edit"; id:string; note?:string; move?:"up"|"down"; clearCooldown?:boolean }
+  | { type:"edit"; id:string; note?:string; move?:"up"|"down"; clearCooldown?:boolean; visibility?:"show"|"hide"|"auto" }
   | { type:"policy"; refreshMode?:Dashboard["refreshMode"]; strategy?:Dashboard["strategy"]; threshold?:number }
   | { type: "refresh"; id?: string }
   | { type: "select"; id: string | null }
@@ -97,20 +138,23 @@ export function useActions(host: string, agentId?: string) {
       }
     },
     onSuccess: async (data, action) => {
-      if (action.type==="display") {
+      const queryKey = [...key, agentId];
+      const changed = syncVisibility(cache,host,data)
+      if (!changed && action.type==="display") {
         await cache.cancelQueries({ queryKey:key, predicate:q=>q.state.data!==undefined })
         cache.setQueriesData<Dashboard>({queryKey:key},previous=>previous && {
           ...previous,displayId:data.displayId,shownId:data.shownId,
         })
         return
       }
-      const queryKey = [...key, agentId];
       await cache.cancelQueries({ queryKey, exact: true });
       cache.setQueryData(queryKey, data);
       if (action.type === "select" && agentId) {
         void cache.invalidateQueries({queryKey:["codex-console",host,"roster"]});
-        void cache.invalidateQueries({queryKey:[...key,agentId,"model"]});
-        return;
+        if (!changed) {
+          void cache.invalidateQueries({queryKey:[...key,agentId,"model"]});
+          return;
+        }
       }
       void cache.invalidateQueries({ queryKey: key, predicate: (query) => query.queryKey[3] !== agentId || query.queryKey[4] != null });
     },

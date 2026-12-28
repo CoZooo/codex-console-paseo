@@ -5,6 +5,7 @@ import { Pressable, Text, View } from "react-native";
 import type { Answers, Route } from "../../shared/timeline.ts";
 import { useDashboard } from "../data.ts";
 import { accountName } from "../format.ts";
+import { accountMessages } from "../accountMessages.ts";
 import { messages } from "../messages.ts";
 import { Bar, ConsoleTheme, ui, useTheme } from "../ui.tsx";
 import { useMessages } from "./messages.ts";
@@ -35,11 +36,13 @@ export function AnswerItem({ item, theme }: PluginTimelineItemProps<Answers>) {
 
 export function RouteItem({ host, item, theme }: PluginTimelineItemProps<Route>) {
   const { t } = useTranslation(messages);
+  const { t: accountText } = useTranslation(accountMessages);
   const { t: label } = useMessages();
   const { data } = useDashboard(host.id);
   const { from, to, reason } = item.data;
   const name = (id?: string) => {
     if (!id) return "";
+    if (data?.hiddenIds?.includes(id)) return accountText("visibility.hidden");
     const account = data?.accounts.find(a => a.id === id);
     return account && data ? accountName(account, data.accounts) : label("owner", { suffix: id.slice(-6) });
   };

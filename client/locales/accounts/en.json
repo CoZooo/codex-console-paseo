@@ -11,6 +11,19 @@
     "noMatches": "No accounts match your filters.",
     "noAccounts": "Sign in to Codex, Codex++, or Magpie, then scan again."
   },
+  "visibility": {
+    "manage": "Manage visibility",
+    "manageHidden": "Manage visibility · {{count}} hidden",
+    "done": "Done",
+    "show": "Show this account",
+    "showAccount": "Show account {{account}}",
+    "follow": "Follow source",
+    "followAccount": "Let {{account}} follow its source",
+    "sourceOff": "Outside the Codex++ pool",
+    "hint": "Hidden accounts are excluded from usage totals. Show an account again to see its history. Rotation is unchanged.",
+    "hidden": "Hidden account",
+    "allHidden": "All accounts are hidden. Open Manage visibility to show them again."
+  },
   "action": {
     "usage": "View usage",
     "usageFor": "View usage for {{account}}",

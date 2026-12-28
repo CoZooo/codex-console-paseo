@@ -42,6 +42,7 @@
     "applied": "会话已重开。"
   },
   "unavailable": "不可用",
+  "hiddenAccount": "已隐藏的账号",
   "filterAccount": "按账号筛选",
   "go": "打开会话",
   "shortcut": "管理工作区账号",
