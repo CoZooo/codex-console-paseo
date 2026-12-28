@@ -29,6 +29,18 @@ test('challenge requests keep the selected route and use the protocol’s native
   assert.deepEqual(request('messages','high'),{
     model,messages:user,stream:true,max_tokens:8192,thinking:{type:'adaptive'},output_config:{effort:'high'},
   })
+  for (const effort of ['max','ultra']) {
+    assert.deepEqual(request('responses',effort,true),{model,stream:true,store:false,instructions:'',input:user,reasoning:{effort}})
+    assert.deepEqual(request('chat_completions',effort),{
+      model,messages:user,stream:true,stream_options:{include_usage:true},reasoning_effort:effort,
+    })
+    assert.deepEqual(request('messages',effort),{
+      model,messages:user,stream:true,max_tokens:8192,thinking:{type:'adaptive'},output_config:{effort},
+    })
+  }
+  assert.deepEqual(request('messages','none'),{
+    model,messages:user,stream:true,max_tokens:8192,thinking:{type:'disabled'},
+  })
 })
 
 test('Responses emits only visible text when deltas, message and completed events repeat it',async()=>{

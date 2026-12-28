@@ -14,7 +14,7 @@ export function makeBody(protocol:Protocol,model:string,prompt:string,effort:str
   }
   if (protocol==='messages') return {
     model,messages,stream:true,max_tokens:8192,
-    ...(reason ? {thinking:{type:'adaptive'},output_config:{effort}} : {}),
+    ...(effort==='none' ? {thinking:{type:'disabled'}} : reason ? {thinking:{type:'adaptive'},output_config:{effort}} : {}),
   }
   return {
     model,messages,stream:true,stream_options:{include_usage:true},

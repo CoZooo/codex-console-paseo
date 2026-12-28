@@ -3,14 +3,12 @@ import { Icon, ScrollView } from '@getpaseo/plugin/client/ui'
 import { useQuery } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
-import { fingerprintModel, fingerprintRpc, type Effort, type Source, type Target } from '../../shared/fingerprint.ts'
+import { fingerprintEfforts, fingerprintModel, fingerprintRpc, supportsEffort, type Effort, type Source, type Target } from '../../shared/fingerprint.ts'
 import { validModel } from '../../shared/pricing.ts'
 import { PageVisible } from '../data.ts'
 import { Button, Notice, Pending, ui } from '../ui.tsx'
 import { type Dispatch } from './model.ts'
 import { Disclosure, Field, spread, useFingerprint } from './parts.tsx'
-
-const efforts:Effort[]=['default','low','medium','high','xhigh']
 
 function Models({source,selected,toggle,full}:{
   source:Source;selected:Set<string>;toggle:(model:string)=>void;full:boolean
@@ -64,22 +62,38 @@ export function Online({host,wide,busy,dispatch,launching,active}:{
   },enabled:visible&&active,staleTime:60_000,retry:false})
   const sources=catalog.data??[]
   const [chosen,choose]=useState<string>()
-  const [targets,select]=useState<Target[]>([])
-  const [effort,setEffort]=useState<Effort>('default')
+  const [targets,select]=useState<Array<Target & {effort:Effort}>>([])
+  const [editing,edit]=useState<string>()
   const [parallel,setParallel]=useState(1)
   const [timeout,setTimeoutSeconds]=useState(120)
   const [advanced,showAdvanced]=useState(false)
   const source=sources.find(s=>s.id===chosen)??sources.find(s=>!s.error&&s.models.length)??sources.find(s=>!s.error)??sources[0]
   const selected=new Set(targets.filter(x=>x.account===source?.id).map(x=>x.model))
-  const remove=({account,model}:Target)=>select(old=>old.filter(x=>x.account!==account||x.model!==model))
+  const remove=({account,model}:Target)=>{
+    edit(undefined)
+    select(old=>old.filter(x=>x.account!==account||x.model!==model))
+  }
   const toggle=(model:string)=>{
     if(!source)return
-    const target={account:source.id,model}
-    if(selected.has(model))remove(target)
-    else select(old=>old.length>=24?old:[...old,target])
+    if(selected.has(model))remove({account:source.id,model})
+    else {
+      edit(undefined)
+      select(old=>old.length>=24?old:[...old,{account:source.id,model,effort:'default'}])
+    }
   }
-  const picks=targets.map(target=>({target,from:sources.find(s=>s.id===target.account)}))
-  const invalid=picks.some(({from,target})=>!from||from.kind!=='subscription'&&!from.models.includes(target.model))
+  const picks=targets.map(target=>{
+    const from=sources.find(s=>s.id===target.account)
+    const available=!!from&&!from.error&&(from.kind==='subscription'||from.models.includes(target.model))
+    const accepts=(v:Effort)=>available&&supportsEffort(from,target.model,v)
+    return {target,from,key:JSON.stringify([target.account,target.model]),available,accepts}
+  })
+  const focus=picks.find(p=>p.key===editing)
+  const scope=focus?[focus]:picks
+  const invalid=picks.some(p=>!p.available)
+  const changed=picks.some(p=>p.available&&!p.accepts(p.target.effort))
+  const batch=!focus&&picks.length>1
+  const effort=targets[0]?.effort??'default'
+  const common=targets.every(t=>t.effort===effort)?effort:'default'
   const direct=picks.some(({from})=>from?.kind==='subscription')
   return <View style={{gap:12,flexDirection:wide?'row':'column',alignItems:'stretch'}}>
     <View style={{...panel,...(wide?ui.grow:{})}}>
@@ -101,24 +115,42 @@ export function Online({host,wide,busy,dispatch,launching,active}:{
     <View style={{...panel,...(wide?{width:'41%'}:{})}}>
       <View style={spread}>
         <Text style={title}>{t('selected',{n:n(targets.length)})}</Text>
-        {picks.length?<Button compact label={t('clearSelection')} onPress={()=>select([])}/>:null}
+        {picks.length?<Button compact label={t('clearSelection')} onPress={()=>{edit(undefined);select([])}}/>:null}
       </View>
       {picks.length?<ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{maxHeight:154}}>
-        {picks.map(({from,target})=><View key={JSON.stringify(target)} style={{...ui.row,minHeight:43,paddingVertical:3}}>
+        {picks.map(({from,target,key,available,accepts})=><View key={key} style={{...ui.row,minHeight:43,paddingVertical:3}}>
           <View style={ui.grow}>
             <Text style={{...label,fontWeight:'500'}}>{target.model}</Text>
             <Text style={caption}>{from?.name??t('missingSource')}</Text>
           </View>
+          {picks.length>1?<Button compact icon={accepts(target.effort)?'ChevronDown':'CircleAlert'}
+            label={t(`effort.${target.effort}`)} selected={focus?.key===key} disabled={!available}
+            accessibilityLabel={t('pickEffort',{source:from?.name??t('missingSource'),model:target.model,effort:t(`effort.${target.effort}`)})}
+            onPress={()=>edit(focus?.key===key?undefined:key)}/>:null}
           <Button compact icon="X" label="" accessibilityLabel={t('remove',{model:target.model,source:from?.name??t('missingSource')})}
             onPress={()=>remove(target)}/>
         </View>)}
       </ScrollView>:<Text style={caption}>{t('chooseHint')}</Text>}
       {invalid?<Notice warning>{t('failure.invalidTarget')}</Notice>:null}
+      {changed?<Notice warning>{t('effortChanged')}</Notice>:null}
       <View style={line}>
-        <Text style={label}>{t('reasoning')}</Text>
-        <View style={ui.wrap}>
-          {efforts.map(v=><Button key={v} compact label={t(`effort.${v}`)} selected={effort===v} onPress={()=>setEffort(v)}/>)}
-        </View>
+        {scope.length?<View style={{gap:8}}>
+          <View style={spread}>
+            <Text style={label}>{t(batch?'bulkEffort':'reasoning')}</Text>
+            {focus?<Button compact label={t('bulkEffort')} onPress={()=>edit(undefined)}/>:null}
+          </View>
+          {focus?<Text style={caption}>{focus.from?.name} · {focus.target.model}</Text>:null}
+          <View style={ui.wrap}>
+            {fingerprintEfforts.map(v=>{
+              const applicable=scope.filter(p=>p.accepts(v))
+              if (!applicable.length)return null
+              const name=t(`effort.${v}`)
+              const text=applicable.length===scope.length?name:t('partialEffort',{effort:name,count:applicable.length,total:n(scope.length)})
+              return <Button key={v} compact label={text} selected={scope.every(p=>p.target.effort===v)}
+                onPress={()=>select(targets.map(target=>applicable.some(p=>p.target===target)?{...target,effort:v}:target))}/>
+            })}
+          </View>
+        </View>:null}
         <Disclosure title={t('advanced')} open={advanced} toggle={()=>showAdvanced(!advanced)}/>
         {advanced?<>
           <View style={spread}>
@@ -135,8 +167,8 @@ export function Online({host,wide,busy,dispatch,launching,active}:{
       {direct?<Notice>{t('direct')}</Notice>:null}
       <View style={{...line,marginTop:'auto'}}>
         <Text style={caption}>{targets.length?t('cost',{n:n(targets.length*3)}):t('perModel')}</Text>
-        <Button primary icon="Play" busy={launching} label={t('start')} disabled={!targets.length || invalid || busy || catalog.isFetching}
-          onPress={()=>void dispatch({action:'start',targets,parallel,timeout,effort})}/>
+        <Button primary icon="Play" busy={launching} label={t('start')} disabled={!targets.length || invalid || changed || busy || catalog.isFetching}
+          onPress={()=>void dispatch({action:'start',targets,parallel,timeout,effort:common})}/>
       </View>
     </View>
   </View>

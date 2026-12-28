@@ -4,7 +4,8 @@ import {z} from 'zod'
 const id=z.string().min(1).max(160)
 const model=z.string().trim().min(1).max(200).regex(/^[\p{L}\p{N}][\p{L}\p{N}./:_()+ -]*$/u)
 const index=z.number().int().nonnegative()
-const effort=z.enum(['default','low','medium','high','xhigh'])
+const effort=z.enum(['default','none','minimal','low','medium','high','xhigh','max','ultra','persistent'])
+export const fingerprintEfforts=effort.options
 const failure=z.enum(['proxy','download','invalidBank','missingBank','storage','busy','missing','invalidTarget',
   'unavailable','auth','rateLimit','network','timeout','invalidReply','refused','unsupported','cancelled',
   'insufficient','scoring','noFailures','invalidInput'])
@@ -13,8 +14,9 @@ const prompts=z.array(challenge).length(3)
 const bank=z.object({version:id,builtAt:z.string(),models:z.array(z.string()),samples:index,checkedAt:index})
 const source=z.object({
   id,name:z.string(),kind:z.enum(['magpie','codex-plus','subscription']),models:z.array(model),error:failure.optional(),
+  efforts:z.record(model,z.array(effort)).optional(),
 })
-const target=z.object({account:id,model})
+const target=z.object({account:id,model,effort:effort.optional()})
 const sample=z.object({
   state:z.enum(['queued','running','ok','failed','cancelled']),count:index,attempts:index,
   numbers:z.array(z.number().int().min(1).max(355)).max(512).optional(),
@@ -63,3 +65,13 @@ export type Job=z.infer<typeof job>
 export type Summary=z.infer<typeof summary>
 export type Failure=z.infer<typeof failure>
 export type Effort=z.infer<typeof effort>
+
+const fallback:Effort[]=['low','medium','high','xhigh']
+
+export function modelEfforts(source:Source|undefined,model:string) {
+  return source?.efforts && Object.hasOwn(source.efforts,model) ? source.efforts[model] : fallback
+}
+
+export function supportsEffort(source:Source|undefined,model:string,value:Effort) {
+  return value==='default'||modelEfforts(source,model).includes(value)
+}

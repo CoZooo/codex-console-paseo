@@ -34,12 +34,21 @@
   "missingSource": "来源不可用",
   "remove": "移除 {{source}} 下的 {{model}}",
   "reasoning": "推理强度",
+  "bulkEffort": "批量设置推理强度",
+  "partialEffort": "{{effort}} · {{count}}/{{total}}",
+  "pickEffort": "{{source}} 的 {{model}} 推理强度：{{effort}}",
+  "effortChanged": "所选档位已不可用，请重新选择推理强度。",
   "effort": {
     "default": "默认",
+    "none": "关闭",
+    "minimal": "极低",
     "low": "低",
     "medium": "中",
     "high": "高",
-    "xhigh": "极高"
+    "xhigh": "极高",
+    "max": "Max",
+    "ultra": "Ultra",
+    "persistent": "Persistent"
   },
   "advanced": "更多设置",
   "parallel": "并发数",

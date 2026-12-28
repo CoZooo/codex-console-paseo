@@ -4,7 +4,7 @@ import {homedir} from 'node:os'
 import {join,isAbsolute} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import type {IncomingMessage} from 'node:http'
-import {fingerprintModel, type Effort, type Source, type Target} from '../../shared/fingerprint.ts'
+import {fingerprintEfforts, fingerprintModel, type Effort, type Source, type Target} from '../../shared/fingerprint.ts'
 import {validModel} from '../../shared/pricing.ts'
 import {object,rows,str,type Json} from '../accounts/auth.ts'
 import {opaqueId} from '../accounts/identity.ts'
@@ -107,6 +107,21 @@ function gatewaySender(g:Gateway,protocol:Protocol,model:string,pin?:string):Sen
 
 type Entry={source:Source;connect:(model:string)=>Sender|undefined}
 
+export function catalogEfforts(items:Json[],fallback:Json[]=[]) {
+  const levels=new Map<string,Effort[]>()
+  // 同名模型可能走不同线路，目录缺少档位时只按完整模型 ID 补齐。
+  for (const item of [...fallback,...items]) {
+    const id=str(item.slug)??str(item.id)
+    const values=item.supported_reasoning_levels??item.reasoning_levels
+    if (!id || !Array.isArray(values)) continue
+    const keys=new Set(values.map(v=>(str(v)??str(object(v).effort))?.toLowerCase()))
+    levels.set(id,fingerprintEfforts.filter(v=>v!=='default'&&keys.has(v)))
+  }
+  return (models:string[])=>Object.fromEntries(models.filter(m=>levels.has(m)).map(m=>[m,levels.get(m)!]))
+}
+
+const modelRoot=()=>process.env.CODEX_HOME||join(homedir(),'.codex')
+
 async function entries(kind:Gateway['kind'],signal:AbortSignal):Promise<Entry[]> {
   const g=await gateway(kind).catch(()=>undefined)
   if (!g) return []
@@ -114,15 +129,18 @@ async function entries(kind:Gateway['kind'],signal:AbortSignal):Promise<Entry[]>
   try {
     const proxy=await requireProxy()
     const deadline=AbortSignal.any([signal,AbortSignal.timeout(6500)])
-    const [items,pins]=await Promise.all([
+    const [items,pins,localModels]=await Promise.all([
       listing(g,proxy,'/models',deadline),
       kind==='magpie'?listing(g,proxy,'/magpie/quotas?kept=1',deadline).catch(()=>[]):[],
+      kind==='codex-plus'?read(join(modelRoot(),'model-catalogs','codex-plus-gateway.json'))
+        .then(data=>rows(data.models)).catch(()=>[]):[],
     ])
     const choices=protocols(items,kind)
+    const efforts=catalogEfforts(items,localModels)
     const result:Entry[]=[]
     const add=(id:string,label:string,models:string[],pin?:string)=>{
       const allowed=new Set(models)
-      result.push({source:{kind,id,name:label,models},connect:model=>{
+      result.push({source:{kind,id,name:label,models,efforts:efforts(models)},connect:model=>{
         const protocol=choices.get(model)
         if (allowed.has(model)&&protocol) return gatewaySender(g,protocol,model,pin)
       }})
@@ -146,7 +164,7 @@ async function entries(kind:Gateway['kind'],signal:AbortSignal):Promise<Entry[]>
 export async function catalog(directory:Directory,signal:AbortSignal):Promise<Catalog> {
   const [plus,magpie,snapshot,native]=await Promise.all([entries('codex-plus',signal),entries('magpie',signal),
     directory.snapshot({includeHistory:false}),
-    read(join(process.env.CODEX_HOME||join(homedir(),'.codex'),'models_cache.json')).catch(()=>({models:[]}))])
+    read(join(modelRoot(),'models_cache.json')).catch(()=>({models:[]}))])
   const items=[...plus,...magpie]
   const models=new Set<string>()
   for (const item of rows(native.models)) {
@@ -158,12 +176,14 @@ export async function catalog(directory:Directory,signal:AbortSignal):Promise<Ca
     const tail=name.split('/').at(-1)!
     if (/^(?:gpt-|o\d|codex-)/i.test(tail)) models.add(tail)
   }
+  const subscriptions=[...models].sort()
+  const efforts=catalogEfforts(rows(native.models))(subscriptions)
   for (const a of snapshot.accounts) {
     if (a.kind!=='chatgpt'||!['ready','limited'].includes(a.status)) continue
     const label=a.note??a.label
     const suffix=snapshot.accounts.some(o=>o.id!==a.id&&(o.note??o.label)===label)?' · '+(a.workspace||a.id.slice(-6)):''
     items.push({
-      source:{kind:'subscription',id:a.id,name:'Codex · '+label+suffix,models:[...models].sort()},
+      source:{kind:'subscription',id:a.id,name:'Codex · '+label+suffix,models:subscriptions,efforts},
       connect:model=>{
         if (!validModel(model)||model.includes('/')||model.includes('..')) return
         return {protocol:'responses',async send(prompt,effort,signal){

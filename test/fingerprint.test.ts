@@ -6,10 +6,10 @@ import {join} from 'node:path'
 import {Readable} from 'node:stream'
 import {setImmediate} from 'node:timers/promises'
 import {test} from 'node:test'
-import {fingerprintRpc,type FingerprintState,type Job,type Command} from '../shared/fingerprint.ts'
+import {fingerprintRpc,modelEfforts,type FingerprintState,type Job,type Command,type Source} from '../shared/fingerprint.ts'
 import {Fingerprints} from '../server/fingerprint/index.ts'
 import {FingerprintHistory} from '../server/fingerprint/history.ts'
-import {protocols,type Catalog,type Sender} from '../server/fingerprint/sources.ts'
+import {catalogEfforts,protocols,type Catalog,type Sender} from '../server/fingerprint/sources.ts'
 import {generateChallenges} from '../server/fingerprint/core.ts'
 
 const start:Command={action:'start',targets:[{account:'test',model:'one'},{account:'test',model:'two'}],
@@ -19,7 +19,7 @@ const ok=(content=reply)=>Object.assign(Readable.from([Buffer.from(JSON.stringif
   model:'served',choices:[{message:{content},finish_reason:'stop'}],
 }))]),{statusCode:200,headers:{'content-type':'application/json'}}) as unknown as IncomingMessage
 
-async function fixture(send:Sender['send']) {
+async function fixture(send:Sender['send'],efforts?:Source['efforts']) {
   const root=await mkdtemp(join(tmpdir(),'fp-history-'))
   const history=new FingerprintHistory(root)
   const versions:string[]=[]
@@ -39,7 +39,7 @@ async function fixture(send:Sender['send']) {
   let catalogs=0
   const catalog=async():Promise<Catalog>=>{
     catalogs++
-    return {sources:[{id:'test',kind:'magpie',models:['one','two'],name:'test'}],
+    return {sources:[{id:'test',kind:'magpie',models:['one','two'],name:'test',efforts}],
       resolve:t=>t.account==='test'?{protocol:'chat_completions',send}:undefined}
   }
   const open=()=>new Fingerprints(bank,catalog,history)
@@ -56,7 +56,7 @@ async function waitFor(engine:Fingerprints,ready:(state:FingerprintState)=>boole
 }
 const done=(engine:Fingerprints)=>waitFor(engine,s=>s.active?.state!=='running' && !s.updating)
 
-test('a reopened batch retries only selected failures with the exact original questions, options and bank',async()=>{
+test('legacy batches without per-model effort retry with the original questions, global effort and bank',async()=>{
   const sent:string[]=[]
   const fx=await fixture(async(prompt,effort)=>{
     assert.equal(effort,'high')
@@ -96,6 +96,45 @@ test('a reopened batch retries only selected failures with the exact original qu
   assert.notEqual(first.version,final.bank?.version)
   await engine.handle({action:'clear'})
   assert.deepEqual((await done(fx.open())).history,[])
+})
+
+test('mixed efforts survive the RPC, history and a retry of just the failed model',async()=>{
+  const sent:string[]=[]
+  const fx=await fixture(async(_prompt,effort)=>{
+    sent.push(effort)
+    if (effort==='ultra' && sent.filter(e=>e==='ultra').length===1) throw Error('network')
+    return ok()
+  },{one:['max'],two:['ultra']})
+  const engine=fx.open()
+  await engine.handle(fingerprintRpc.input.parse({...start,targets:[
+    {account:'test',model:'one',effort:'max'},{account:'test',model:'two',effort:'ultra'},
+  ]}))
+  const job=(await done(engine)).active!
+  assert.equal(job.ok,5)
+  assert.deepEqual(sent,['max','max','max','ultra','ultra','ultra'])
+  assert.equal(job.targets[1].samples[0].error,'network')
+  engine.dispose()
+  const reopened=fx.open()
+  const saved=(await done(reopened)).active!
+  assert.deepEqual(saved.targets.map(t=>t.effort),['max','ultra'])
+  await reopened.handle({action:'retry',id:job.id})
+  const retried=(await done(reopened)).active!
+  assert.equal(retried.ok,6)
+  assert.deepEqual(sent.slice(6),['ultra'])
+  assert.deepEqual(retried.targets[0],saved.targets[0])
+})
+
+test('an unsupported explicit effort sends no requests for that model or silent fallback',async()=>{
+  const sent:string[]=[]
+  const fx=await fixture(async(_prompt,effort)=>{sent.push(effort);return ok()},{one:['high'],two:[]})
+  const engine=fx.open()
+  await engine.handle(fingerprintRpc.input.parse({...start,targets:[
+    {account:'test',model:'one',effort:'max'},{account:'test',model:'two',effort:'default'},
+  ]}))
+  const job=(await done(engine)).active!
+  assert.ok(job.targets[0].samples.every(s=>s.state==='failed' && s.error==='unsupported' && s.attempts===0))
+  assert.equal(job.ok,3)
+  assert.deepEqual(sent,['default','default','default'])
 })
 
 test('cancel stops running work and leaves completed samples intact; duplicate launches cannot spend quota',async()=>{
@@ -143,6 +182,21 @@ test('a gateway catalog preserves the native text protocol and excludes media an
     {id:'audio/s',modalities:{output:['audio']}},{id:'key/s',type:'embedding'},{id:'img/t',kind:'image'},
     {id:'group/s'},{id:'proxy/id',magpie_cards:[]},{id:'chat/s'}]
   assert.deepEqual([...protocols(items,'magpie')],[['one/s','responses'],['two/s','messages'],['chat/s','chat_completions']])
+})
+
+test('effort metadata is route-specific and an explicit empty list overrides cached levels',()=>{
+  const models=['one/shared','two/shared','three/shared','four/shared']
+  const efforts=catalogEfforts([
+    {id:'one/shared',supported_reasoning_levels:[{effort:'max'},{effort:'MAX'},{effort:'invalid'}]},
+    {id:'two/shared',reasoning_levels:[]},{id:'three/shared'},
+  ],[
+    {slug:'one/shared',reasoning_levels:['low']},{slug:'two/shared',reasoning_levels:['high']},
+    {slug:'three/shared',reasoning_levels:['ultra']},{slug:'shared',reasoning_levels:['max']},
+  ])(models)
+  assert.deepEqual(efforts,{'one/shared':['max'],'two/shared':[],'three/shared':['ultra']})
+  const source:Source={id:'test',kind:'codex-plus',name:'test',models,efforts}
+  assert.deepEqual(modelEfforts(source,'two/shared'),[])
+  assert.deepEqual(modelEfforts(source,'four/shared'),['low','medium','high','xhigh'])
 })
 
 test('offline first use preserves the manual samples for editing without sending prompts',async()=>{

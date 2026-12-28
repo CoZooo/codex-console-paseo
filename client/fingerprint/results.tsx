@@ -96,7 +96,8 @@ function TargetRow({job,index,dispatch,busy,edit}:{job:Job;index:number}&Actions
         color={active?c.accent:retry||r.error||r.modelLike===false?c.statusWarning:c.statusSuccess} size={16}/>
       <View style={{...ui.grow,gap:3}}>
         <Text style={{...label,fontWeight:'600'}}>{title}</Text>
-        <Text style={caption}>{[!job.manual&&r.name,t('valid',{n:n(completed)})].filter(Boolean).join(' · ')}</Text>
+        <Text style={caption}>{[!job.manual&&r.name,!job.manual&&t('effortUsed',{effort:t(`effort.${r.effort??job.effort}`)}),
+          t('valid',{n:n(completed)})].filter(Boolean).join(' · ')}</Text>
       </View>
       {top?<View style={{maxWidth:'43%',gap:2,alignItems:'flex-end'}}>
         <Text style={{...label,fontWeight:'600',textAlign:'right'}}>{top.name||top.model}</Text>
@@ -155,8 +156,8 @@ export function Results({job,busy,dispatch,edit,pending}:{job:Job;pending:boolea
       </Text>
       <Text style={caption}>{stamp(job.startedAt)}</Text>
     </View>
-    <Text style={caption}>{[job.version && t('version',{version:job.version.slice(0,10)}),
-      job.manual?t('manual'):t('effortUsed',{effort:t(`effort.${job.effort}`)})].filter(Boolean).join(' · ')}</Text>
+    {job.version||job.manual?<Text style={caption}>{[job.version && t('version',{version:job.version.slice(0,10)}),
+      job.manual&&t('manual')].filter(Boolean).join(' · ')}</Text>:null}
     {job.error?<Notice warning>{t(`failure.${job.error}`)}</Notice>:null}
     {job.targets.some(r=>r.ranking.length)?<Text style={caption}>{t('interpret')}</Text>:null}
     <Disclosure title={t('prompts')} open={showPrompts} toggle={()=>setShowPrompts(!showPrompts)}/>

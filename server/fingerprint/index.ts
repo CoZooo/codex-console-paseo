@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import type {PluginServerContext} from '@getpaseo/plugin/server'
 import {
-  fingerprintFailure,fingerprintRpc,type BankInfo,type Command,type Failure,type FingerprintState,
+  fingerprintFailure,fingerprintRpc,supportsEffort,type BankInfo,type Command,type Failure,type FingerprintState,
   type Job,type Result,type Sample,
 } from '../../shared/fingerprint.ts'
 import type {Directory} from '../routing.ts'
@@ -169,7 +169,7 @@ export class Fingerprints {
     s.protocol=sender.protocol
     const challenge=job.prompts[index]
     try {
-      const response=await sender.send(challenge.prompt,job.effort,deadline)
+      const response=await sender.send(challenge.prompt,target.effort??job.effort,deadline)
       let at=0
       const reply=await readSample(response,deadline,text=>{
         if (Date.now()-at>180) {s.count=parseNumbers(text).length;at=Date.now()}
@@ -211,10 +211,10 @@ export class Fingerprints {
       const source=choices.sources.find(s=>s.id===result.account)
       if (source) result.name=source.name
       const sender=choices.resolve(result)
-      if (!sender || source?.error) {
+      if (!sender || source?.error || !supportsEffort(source,result.model,result.effort??job.effort)) {
         for (const sample of result.samples) if (interruption(sample)) {
           sample.state='failed'
-          sample.error=source?.error??'invalidTarget'
+          sample.error=source?.error??(sender?'unsupported':'invalidTarget')
         }
         continue
       }
