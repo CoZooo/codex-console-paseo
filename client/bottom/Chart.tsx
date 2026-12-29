@@ -18,7 +18,7 @@ export function Chart({ samples }: { samples: Sample[] }) {
   ].filter(line => line.values.some(n => n != null))
   if (!series.length || calls.length < 2) return null
   const summary = [
-    rate != null && t('avgSpeed', { rate: t('rate', { value: decimal(rate) }) }),
+    rate != null && t('rate', { value: decimal(rate) }),
     hit != null && t('cachePct', { pct: pct(hit) }),
   ].filter(Boolean).join(' · ')
   const describe = (s: Sample) => [

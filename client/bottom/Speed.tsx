@@ -117,8 +117,7 @@ export function Speed({ view }: { view: Readout }) {
   const { t, format } = useNumbers()
   const { session, detail, status, sheet, bill, refresh, open } = view
   const { rate, latest } = speedReading(session, detail, view.route)
-  const rateLabel = rate == null ? '' : t('rate', { value: format(rate) })
-  const label = rateLabel && latest?.speed == null ? t('avgSpeed', { rate: rateLabel }) : rateLabel
+  const label = rate == null ? '' : t('rate', { value: format(rate) })
   return <Panel title={t('speed')} icon="Activity" color={c.accent} label={label} caption={status ? t(status) : undefined}
     sheet={sheet} bill={bill} refresh={refresh} at={latest?.at ?? session?.updatedAt} openConsole={() => open('accounts')}>
     {rate != null || latest || session?.requests ? <SpeedBody view={view} /> : view.empty}

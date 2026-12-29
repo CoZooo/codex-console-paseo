@@ -60,7 +60,6 @@
   "generation": "Generation {{value}}",
   "seconds": "{{value}}s",
   "lastCalls": "Last {{n}} calls",
-  "avgSpeed": "Avg {{rate}}",
   "cachePct": "Cache {{pct}}",
   "rateLegend": "Speed · tps",
   "cacheLegend": "Cache hit %",

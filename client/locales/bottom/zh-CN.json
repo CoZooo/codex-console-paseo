@@ -60,7 +60,6 @@
   "generation": "生成 {{value}}",
   "seconds": "{{value}} 秒",
   "lastCalls": "近 {{n}} 次调用",
-  "avgSpeed": "均值 {{rate}}",
   "cachePct": "缓存 {{pct}}",
   "rateLegend": "速度 tps",
   "cacheLegend": "缓存命中 %",
