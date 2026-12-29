@@ -9,7 +9,8 @@ import {test} from 'node:test'
 import {fingerprintRpc,modelEfforts,type FingerprintState,type Job,type Command,type Source} from '../shared/fingerprint.ts'
 import {Fingerprints} from '../server/fingerprint/index.ts'
 import {FingerprintHistory} from '../server/fingerprint/history.ts'
-import {catalogEfforts,protocols,type Catalog,type Sender} from '../server/fingerprint/sources.ts'
+import {catalogEfforts,protocols,subscriptionSources,type Catalog,type Sender} from '../server/fingerprint/sources.ts'
+import type {Account,Identity} from '../shared/types.ts'
 import {generateChallenges} from '../server/fingerprint/core.ts'
 
 const start:Command={action:'start',targets:[{account:'test',model:'one'},{account:'test',model:'two'}],
@@ -197,6 +198,33 @@ test('effort metadata is route-specific and an explicit empty list overrides cac
   const source:Source={id:'test',kind:'codex-plus',name:'test',models,efforts}
   assert.deepEqual(modelEfforts(source,'two/shared'),[])
   assert.deepEqual(modelEfforts(source,'four/shared'),['low','medium','high','xhigh'])
+})
+
+test('subscription effort uses the account route, not another workspace, a pool alias or a shared parent',()=>{
+  const accounts:Account[]=['a','b'].map((id,i)=>({id,kind:'chatgpt',status:'ready',windows:[],
+    label:'member',workspace:'team-'+id,plan:i?'plus':'prolite',sources:i?['codex','codex-plus','magpie']:['codex-plus']}))
+  const identities:Identity[]=accounts.map(({id})=>({id,credentials:[{
+    source:'codex-plus',kind:'chatgpt',ref:id,gatewayIds:[id,'shared~'+id],
+  }]}))
+  identities[1].credentials.push({kind:'chatgpt',source:'magpie',ref:'login',fingerprintPin:'pin'})
+  const route:Source={kind:'codex-plus',id:'codex-plus',name:'Codex++',
+    models:['a/gpt-example','b/gpt-example','auto/gpt-example','shared/gpt-other','third/gpt-unrelated','a/gpt-empty'],
+    efforts:{'a/gpt-example':['high','max','ultra','persistent'],'b/gpt-example':['low','high'],
+      'auto/gpt-example':['low','ultra'],'shared/gpt-other':['max'],'third/gpt-unrelated':['max'],'a/gpt-empty':[]}}
+  const pin:Source={kind:'magpie',id:'pin',name:'Magpie',models:['codex/gpt-bird'],efforts:{'codex/gpt-bird':['ultra']}}
+  const [a,b]=subscriptionSources(accounts,identities,[{slug:'gpt-empty',reasoning_levels:['high']},
+    {slug:'gpt-native',reasoning_levels:['low','medium']}],[route,pin])
+  assert.equal(a.name,'Codex++ · Prolite · member · team-a')
+  assert.equal(b.name,'Codex / Codex++ / Magpie · Plus · member · team-b')
+  assert.deepEqual(a.models,['gpt-empty','gpt-example','gpt-native'])
+  assert.deepEqual(modelEfforts(a,'gpt-example'),['high','max','ultra','persistent'])
+  assert.deepEqual(modelEfforts(a,'gpt-empty'),[])
+  assert.deepEqual(modelEfforts(b,'gpt-empty'),['high'])
+  assert.deepEqual(modelEfforts(b,'gpt-example'),['low','high'])
+  assert.deepEqual(modelEfforts(b,'gpt-bird'),['ultra'])
+  assert.deepEqual(modelEfforts(a,'gpt-native'),['low','medium'])
+  assert.ok(!b.models.includes('gpt-other'))
+  assert.equal(fingerprintRpc.output.parse({catalog:[a,b],history:[],updating:false}).catalog?.length,2)
 })
 
 test('offline first use preserves the manual samples for editing without sending prompts',async()=>{

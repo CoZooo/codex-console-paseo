@@ -4,6 +4,7 @@
   "next": "Later weeks",
   "clear": "Clear date filter",
   "regular": "Global reset",
+  "multiple": "{{n}} global resets",
   "banked": "Banked reset",
   "both": "Both",
   "none": "No reset"

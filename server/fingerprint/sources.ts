@@ -6,6 +6,9 @@ import {randomUUID} from 'node:crypto'
 import type {IncomingMessage} from 'node:http'
 import {fingerprintEfforts, fingerprintModel, type Effort, type Source, type Target} from '../../shared/fingerprint.ts'
 import {validModel} from '../../shared/pricing.ts'
+import {sourceNames} from '../../shared/identity.ts'
+import type {Account,Identity} from '../../shared/types.ts'
+import {planName} from '../messages.ts'
 import {object,rows,str,type Json} from '../accounts/auth.ts'
 import {opaqueId} from '../accounts/identity.ts'
 import {authHeaders} from '../quota.ts'
@@ -122,18 +125,16 @@ export function catalogEfforts(items:Json[],fallback:Json[]=[]) {
 
 const modelRoot=()=>process.env.CODEX_HOME||join(homedir(),'.codex')
 
-async function entries(kind:Gateway['kind'],signal:AbortSignal):Promise<Entry[]> {
+async function entries(kind:Gateway['kind'],signal:AbortSignal,localModels:Json[]=[]):Promise<Entry[]> {
   const g=await gateway(kind).catch(()=>undefined)
   if (!g) return []
-  const name=kind==='magpie'?'Magpie':'Codex++'
+  const name=sourceNames[kind]
   try {
     const proxy=await requireProxy()
     const deadline=AbortSignal.any([signal,AbortSignal.timeout(6500)])
-    const [items,pins,localModels]=await Promise.all([
+    const [items,pins]=await Promise.all([
       listing(g,proxy,'/models',deadline),
       kind==='magpie'?listing(g,proxy,'/magpie/quotas?kept=1',deadline).catch(()=>[]):[],
-      kind==='codex-plus'?read(join(modelRoot(),'model-catalogs','codex-plus-gateway.json'))
-        .then(data=>rows(data.models)).catch(()=>[]):[],
     ])
     const choices=protocols(items,kind)
     const efforts=catalogEfforts(items,localModels)
@@ -161,10 +162,59 @@ async function entries(kind:Gateway['kind'],signal:AbortSignal):Promise<Entry[]>
   }
 }
 
+export function subscriptionSources(visible:Account[],identities:Identity[],native:Json[],routes:Source[]) {
+  const models=new Set<string>()
+  for (const item of native) {
+    const slug=str(item.slug)
+    if (slug && item.visibility!=='hide' && validModel(slug) && fingerprintModel.safeParse(slug).success &&
+        !slug.includes('/') && !slug.includes('..')) models.add(slug)
+  }
+  const base=catalogEfforts(native)([...models])
+  const owners=new Map<string,string|null>()
+  const claim=(key:string,id:string)=>owners.set(key,owners.has(key)&&owners.get(key)!==id?null:id)
+  for (const {id,credentials} of identities) for (const c of credentials) {
+    if (c.kind!=='chatgpt'||c.disabled||c.poolExcluded) continue
+    if (c.source==='codex-plus') for (const route of c.gatewayIds??[]) {
+      claim('codex-plus:'+route,id)
+      if (route.includes('~')) claim('codex-plus:'+route.split('~')[0],id)
+    }
+    if (c.source==='magpie' && c.fingerprintPin) claim('magpie:'+c.fingerprintPin,id)
+  }
+  const result:Source[]=[]
+  for (const a of visible) {
+    if (a.kind!=='chatgpt'||!['ready','limited'].includes(a.status)) continue
+    const accountModels=new Set(models)
+    const matched=new Map<string,Effort[]>()
+    // 只采用能唯一匹配到此订阅的官方线路，同名模型不能跨账号借用档位。
+    for (const route of routes) {
+      if (route.kind==='subscription'||!a.sources.includes(route.kind)) continue
+      for (const slug of route.models) {
+        const [prefix,model,extra]=slug.split('/')
+        if (!prefix || !model || extra!==undefined) continue
+        const key=route.kind+':'+(route.kind==='codex-plus'?prefix:route.id)
+        if (owners.get(key)!==a.id || (route.kind==='magpie'&&prefix!=='codex') ||
+            !/^(?:gpt-|o\d|codex-)/i.test(model) || !validModel(model) || model.includes('..') ||
+            !fingerprintModel.safeParse(model).success) continue
+        accountModels.add(model)
+        const levels=route.efforts?.[slug]
+        if (!levels) continue
+        const previous=matched.get(model)
+        matched.set(model,previous?previous.filter(level=>levels.includes(level)):levels)
+      }
+    }
+    const label=a.note??a.label
+    const suffix=visible.some(o=>o.id!==a.id&&(o.note??o.label)===label)?' · '+(a.workspace||a.id.slice(-6)):''
+    const name=[a.sources.map(s=>sourceNames[s]).join(' / '),planName(a.plan),label+suffix].filter(Boolean).join(' · ')
+    result.push({kind:'subscription',id:a.id,name,models:[...accountModels].sort(),efforts:{...base,...Object.fromEntries(matched)}})
+  }
+  return result
+}
+
 export async function catalog(directory:Directory,signal:AbortSignal):Promise<Catalog> {
-  const [plus,magpie,snapshot,native]=await Promise.all([entries('codex-plus',signal),entries('magpie',signal),
+  const local=read(join(modelRoot(),'model-catalogs','codex-plus-gateway.json')).then(data=>rows(data.models)).catch(()=>[])
+  const [plus,magpie,snapshot,native,localModels]=await Promise.all([local.then(data=>entries('codex-plus',signal,data)),entries('magpie',signal),
     directory.snapshot({includeHistory:false}),
-    read(join(modelRoot(),'models_cache.json')).catch(()=>({models:[]}))])
+    read(join(modelRoot(),'models_cache.json')).catch(()=>({models:[]})),local])
   const visible = snapshot.accounts.filter(isVisible)
   const hiddenPins = new Set<string>()
   const visiblePins = new Set<string>()
@@ -173,30 +223,23 @@ export async function catalog(directory:Directory,signal:AbortSignal):Promise<Ca
     for (const login of identity.credentials) if (login.fingerprintPin) pins.add(login.fingerprintPin)
   }
   const items=[...plus,...magpie.filter(({source})=>!hiddenPins.has(source.id)||visiblePins.has(source.id))]
-  const models=new Set<string>()
-  for (const item of rows(native.models)) {
-    const slug=str(item.slug)
-    if (slug && item.visibility!=='hide' && validModel(slug) && fingerprintModel.safeParse(slug).success &&
-        !slug.includes('/') && !slug.includes('..')) models.add(slug)
+  const routes=items.map(i=>i.source)
+  if ((!plus.length || plus[0].source.error) && localModels.length) {
+    const models=localModels.flatMap(m=>{
+      const slug=str(m.slug)
+      return slug && m.visibility!=='hide' && validModel(slug) && !slug.includes('..') ? [slug] : []
+    })
+    routes.push({id:'codex-plus',name:sourceNames['codex-plus'],kind:'codex-plus',models,efforts:catalogEfforts(localModels)(models)})
   }
-  for (const {source} of items) for (const name of source.models) {
-    const tail=name.split('/').at(-1)!
-    if (/^(?:gpt-|o\d|codex-)/i.test(tail)) models.add(tail)
-  }
-  const subscriptions=[...models].sort()
-  const efforts=catalogEfforts(rows(native.models))(subscriptions)
-  for (const a of visible) {
-    if (a.kind!=='chatgpt'||!['ready','limited'].includes(a.status)) continue
-    const label=a.note??a.label
-    const suffix=visible.some(o=>o.id!==a.id&&(o.note??o.label)===label)?' · '+(a.workspace||a.id.slice(-6)):''
+  for (const source of subscriptionSources(visible,snapshot.identities,rows(native.models),routes)) {
     items.push({
-      source:{kind:'subscription',id:a.id,name:'Codex · '+label+suffix,models:subscriptions,efforts},
+      source,
       connect:model=>{
         if (!validModel(model)||model.includes('/')||model.includes('..')) return
         return {protocol:'responses',async send(prompt,effort,signal){
           const proxy=await requireProxy()
           const {identities}=await directory.snapshot({includeHistory:false})
-          const account=identities.find(i=>i.id===a.id)
+          const account=identities.find(i=>i.id===source.id)
           const grant=account && directory.grants(account).find(c=>c.kind==='chatgpt')
           if (!grant) throw Error('auth')
           const body=Buffer.from(JSON.stringify(makeBody('responses',model,prompt,effort,true)))

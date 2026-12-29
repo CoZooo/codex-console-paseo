@@ -42,7 +42,7 @@ The host keeps the last 20 batches, including prompts, numeric samples and ranki
 
 ## Track resets
 
-Open **Reset tracker** to check announcements, select a day on the calendar or review Codex service incidents. The 24-hour and 48-hour forecasts are estimates. An earlier announced reset moves the pace marker on affected quota bars. Refresh quota to check whether a reset has reached your account.
+Open **Reset tracker** to check announcements, select a day on the calendar or review Codex service incidents. The 24-hour and 48-hour forecasts are estimates. Upcoming resets appear in chronological order. The pace marker on each quota bar follows the next reset if it comes before the account’s usual reset. Refresh quota to check whether a reset has reached your account.
 
 Choose **Enable alerts** for reset announcements, global resets and banked resets. If you still have quota shortly before a scheduled reset, a recent quota reading can also trigger a reminder. Alerts are off by default.
 

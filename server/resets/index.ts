@@ -5,12 +5,12 @@ import type { Preferences } from '../preferences.ts'
 import { message } from '../messages.ts'
 import { resetEndpoints, resetFeed, systemProxy } from '../proxy.ts'
 import { parseFeed, mergeEvents } from './feeds.ts'
-import { alertsFor, currentHint } from './signals.ts'
+import { alertsFor, currentHint, resetSchedule } from './signals.ts'
 import { ResetCache } from './cache.ts'
 
 const minute = 60_000
 const keys = Object.keys(resetEndpoints) as FeedKey[]
-const core:FeedKey[] = ['status','forecast','timeline']
+const core:FeedKey[] = ['status','resets','forecast','timeline']
 
 export class ResetTracker {
   private cache:ResetCache
@@ -70,10 +70,14 @@ export class ResetTracker {
     })
   }
 
+  private scheduleView(now:number) {
+    const trusted=this.parts(core).filter(p=>!p.data.stale)
+    return resetSchedule(mergeEvents(trusted.flatMap(p=>p.data.events)),now)
+  }
+
   async hint():Promise<ResetHint|undefined> {
     await this.cache.ready
-    const trusted=this.parts(core).filter(p=>!p.data.stale)
-    return currentHint(mergeEvents(trusted.flatMap(p=>p.data.events)),Date.now())
+    return this.scheduleView(Date.now()).hint
   }
 
   private async notify(events:ResetEvent[],localOnly:boolean) {
@@ -103,10 +107,10 @@ export class ResetTracker {
       resetAlerts:alerts,resetSince:Date.now(),
     })
     const proxy=await this.proxy()
-    const target=(await this.hint())?.target
     const now=Date.now()
-    const paused=!refresh && !!target && target>now
+    const target=this.scheduleView(now).hint?.target
     const due=this.resumeAt!==undefined && this.resumeAt<=now
+    const paused=!refresh && !due && !!target && target>now
     if (!paused && !this.controller.signal.aborted) {
       if (due) this.resumeAt=undefined
       if (due || refresh || now>=this.nextPoll) this.nextPoll=now+resetPollInterval
@@ -122,7 +126,7 @@ export class ResetTracker {
       }
       await this.notifying?.catch(()=>{})
     }
-    const hint=await this.hint()
+    const {hint,upcoming}=this.scheduleView(Date.now())
     this.schedule(hint?.target,prefs.resetAlerts)
     const parts=this.parts(keys)
     const sources=sites.map(site=>{
@@ -134,7 +138,7 @@ export class ResetTracker {
         status:!proxy||!fresh.length?'offline' as const:fresh.length<expected.length?'partial' as const:'ok' as const}
     })
     return {
-      alerts:prefs.resetAlerts,proxy:!!proxy,sources,hint,
+      alerts:prefs.resetAlerts,proxy:!!proxy,sources,hint,upcoming,
       events:mergeEvents(parts.flatMap(p=>p.data.events)),
       checkedAt:parts.length?Math.max(...parts.map(p=>p.at)):undefined,
       forecast:parts.find(p=>p.data.forecast)?.data.forecast,

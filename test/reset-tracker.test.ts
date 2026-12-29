@@ -40,6 +40,7 @@ test('automatic checks run every 15 minutes without alerts, sleep until the dead
       id:'2',status:'scheduled',reset_type:'regular',text:'Scheduled',
       announced_at:new Date(Date.now()).toISOString(),scheduled_for:new Date(target).toISOString(),
     }:null}}
+    if (key==='resets') return {data:[]}
     if (key==='timeline') return {events:[]}
     return {updated_at:new Date(Date.now()).toISOString(),reset_outlook:{probabilities:{rounded_24h:20}}}
   })
@@ -48,26 +49,26 @@ test('automatic checks run every 15 minutes without alerts, sleep until the dead
   t.after(close)
   await updates.mock.calls[0].result
   assert.equal(await tracker.hint(),undefined)
-  assert.deepEqual(calls.sort(),['forecast','status','timeline'])
+  assert.deepEqual(calls.sort(),['forecast','resets','status','timeline'])
   t.mock.timers.tick(interval-1)
   assert.equal(updates.mock.callCount(),1)
   assert.equal(await tracker.hint(),undefined)
   t.mock.timers.tick(1)
   await updates.mock.calls[1].result
   assert.equal((await tracker.hint())?.target,target)
-  assert.equal(calls.length,6)
+  assert.equal(calls.length,8)
   t.mock.timers.tick(target-Date.now()-1)
   assert.equal(updates.mock.callCount(),2)
-  assert.equal(calls.length,6)
+  assert.equal(calls.length,8)
   online=false
   t.mock.timers.tick(1)
   await updates.mock.calls[2].result
-  assert.equal(calls.length,6)
+  assert.equal(calls.length,8)
   assert.equal(await tracker.hint(),undefined)
   online=true
   t.mock.timers.tick(interval)
   await updates.mock.calls[3].result
-  assert.equal(calls.length,9)
+  assert.equal(calls.length,12)
   assert.equal(send.mock.callCount(),0)
   assert.equal(accounts.mock.callCount(),0)
   assert.equal((await settings.read()).resetAlerts,false)
@@ -123,11 +124,11 @@ test('reopening the page or restarting during a scheduled reset uses cache and o
   assert.equal(calls.length,12)
   t.mock.timers.tick(10_000)
   await updates.mock.calls.at(-1)!.result
-  assert.equal(calls.length,15)
+  assert.equal(calls.length,16)
   assert.equal((await tracker.hint())?.latest,undefined)
   t.mock.timers.tick(15*60_000)
   await updates.mock.calls.at(-1)!.result
-  assert.equal(calls.length,18)
+  assert.equal(calls.length,20)
 })
 
 test('only an earlier scheduled global reset changes the pace marker, never the actual remaining quota or window',()=>{
@@ -291,4 +292,92 @@ test('a corrected or withdrawn deadline supersedes the old source, even after re
   assert.equal(currentHint([{...report,at:now-25*hour},{...plan,at:now-26*hour}],now),undefined)
   await writeFile(join(root,'reset-tracker.json'),'{invalid')
   assert.equal(await tracker().hint(),undefined)
+})
+
+test('multiple deadlines pause on the nearest, verify each on time and keep the later round after a restart',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now})
+  const root=await mkdtemp(join(tmpdir(),'reset-multiple-'))
+  const iso=(at:number)=>new Date(at).toISOString()
+  const first=now+hour/2,second=now+hour,third=now+hour*1.5
+  const planned=(id:string,target:number,at:number)=>({id,text:id,reset_type:'regular',status:'scheduled',
+    announced_at:iso(at),scheduled_for:iso(target)})
+  const calls:FeedKey[]=[]
+  const tracker=()=>new ResetTracker({handle(){}} as unknown as PluginServerContext,new Preferences(root),async()=>[],
+    async()=>({host:'127.0.0.1',port:8888}),async key=>{
+      calls.push(key)
+      const at=Date.now()
+      if(key==='status') return {data:{stats:{total:4},scheduled_reset:at<third?planned('third',third,now-100):null}}
+      if(key==='resets') return {data:[first,second].filter(x=>x>at).map(x=>planned(String(x),x,now-1000))}
+      if(key==='timeline')return {events:[first,second,third].filter(x=>x<=at).map((x,i)=>({
+        group:'reset',id:String(i),text:'Reset',observed_at:iso(x),confirmed:true,
+      }))}
+      return {updated_at:iso(at),reset_outlook:{probabilities:{rounded_24h:20}}}
+    })
+  const live=tracker()
+  const updates=t.mock.method(live,'update')
+  const close=live.register()
+  t.after(close)
+  const start=resetsRpc.output.parse(await updates.mock.calls[0].result)
+  assert.deepEqual(start.upcoming?.map(e=>e.target),[first,second,third])
+  assert.equal(start.hint?.target,first)
+  assert.equal(calls.length,4)
+  t.mock.timers.tick(first-now)
+  const next=resetsRpc.output.parse(await updates.mock.calls[1].result)
+  assert.equal(calls.length,8)
+  assert.equal(next.hint?.latest,first)
+  assert.equal(next.hint?.target,second)
+  assert.deepEqual(next.upcoming?.map(e=>e.target),[second,third])
+  close()
+  const resumed=tracker()
+  const checks=t.mock.method(resumed,'update')
+  t.after(resumed.register())
+  assert.equal(resetsRpc.output.parse(await checks.mock.calls[0].result).hint?.target,second)
+  assert.equal(calls.length,8)
+  t.mock.timers.tick(second-first)
+  const last=resetsRpc.output.parse(await checks.mock.calls[1].result)
+  assert.equal(calls.length,12)
+  assert.equal(last.hint?.latest,second)
+  assert.equal(last.hint?.target,third)
+  assert.deepEqual(last.upcoming?.map(e=>e.target),[third])
+  assert.equal((await tracker().hint())?.target,third)
+  t.mock.timers.tick(third-second)
+  const completed=resetsRpc.output.parse(await checks.mock.calls[2].result)
+  assert.equal(calls.length,16)
+  assert.deepEqual(completed.upcoming,[])
+  assert.equal(completed.hint?.latest,third)
+  assert.equal(completed.events.filter(e=>e.kind==='regular').length,3)
+  const alerts=alertsFor(completed.events,prefs,[],third)
+  assert.equal(alerts.length,3)
+  assert.equal(alertsFor(completed.events,{...prefs,resetSent:[alerts[0].key]},[],third).length,2)
+})
+
+test('a new deadline or withdrawal from another site applies to the same announcement, not unrelated rounds',async t=>{
+  t.mock.timers.enable({apis:['Date'],now})
+  const root=await mkdtemp(join(tmpdir(),'reset-alias-'))
+  const at=new Date(now-1000).toISOString()
+  const url='https://x.com/example/status/101'
+  let step=0
+  const tracker=new ResetTracker({} as PluginServerContext,new Preferences(root),async()=>[],
+    async()=>({host:'127.0.0.1',port:8888}),async key=>{
+      if (key==='status' && step===0) return {data:{stats:{total:2},scheduled_reset:{
+        id:'record-1',text:'First',status:'scheduled',reset_type:'regular',source:{url},
+        announced_at:at,scheduled_for:new Date(now+hour).toISOString(),
+      }}}
+      if (key==='resets') return {data:[{id:'second',status:'scheduled',text:'Second',reset_type:'regular',
+        announced_at:at,scheduled_for:new Date(now+3*hour).toISOString()}]}
+      if (key==='forecast' && step>0) return {
+        updated_at:new Date(Date.now()).toISOString(),latest_alert:{id:'101',state:step===2?'withdrawn':'active'},
+        reset_outlook:{probabilities:{rounded_24h:20},display_signal:{
+          tweet_id:'101',url,at,summary:'Correction',reset_type:'global',signal_type:'dated_commitment',
+          window:{target_kind:'exact',target_at:new Date(now+2*hour-1).toISOString()},
+        }},
+      }
+      throw Error('offline')
+    })
+  for (const deadlines of [[1,3],[2,3],[3]]) {
+    const result=await tracker.update({refresh:true})
+    assert.deepEqual(result.upcoming?.map(e=>e.target),deadlines.map(n=>now+n*hour))
+    t.mock.timers.tick(60000)
+    step++
+  }
 })

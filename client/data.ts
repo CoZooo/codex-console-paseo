@@ -89,7 +89,10 @@ export function useDashboard(host: string, agentId?: string, interval: number | 
       events:data.events.map(row=>({...row,reason:translate(row.reason)})),
     }),
     staleTime: 10_000,
-    refetchInterval: visible ? interval : false,
+    refetchInterval: visible && interval ? ({state})=>{
+      const remaining=(state.data?.resetHint?.target??0)-Date.now()
+      return remaining>0 ? Math.min(interval,remaining) : interval
+    } : false,
     enabled:visible,
     retry: 1,
   });

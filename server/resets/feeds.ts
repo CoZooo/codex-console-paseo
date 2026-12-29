@@ -29,6 +29,11 @@ function timestamp(value: unknown) {
   if (Number.isFinite(ms) && ms > 0) return ms
 }
 
+export function deadlineTime(ms:number) {
+  // 两站分别用整分和上一分钟的最后一毫秒表达同一截止时间。
+  return ms % 60_000 === 59_999 ? ms+1 : ms
+}
+
 function number(value: unknown, max = Number.MAX_SAFE_INTEGER) {
   if (typeof value === 'number' && value >= 0 && value <= max) return value
 }
@@ -56,7 +61,9 @@ function add(events: ResetEvent[], source: Source, entry: Row, kind: Kind,
   extra: Omit<ResetEvent,'id'|'at'|'kind'|'text'|'sources'|'url'> = {}) {
   const at = timestamp(entry.at ?? entry.announced_at ?? entry.source_at)
   const url = link(entry.url ?? row(entry.source).url)
-  const id = url?.split('/').pop() ?? token(entry.id ?? entry.tweet_id) ?? (kind === 'watch' ? at : undefined)
+  // 同一原帖下的独立预告各自有记录 ID，不能仅用原帖链接区分。
+  const id = (kind==='scheduled' ? token(entry.id) : undefined) ?? url?.split('/').pop()
+    ?? token(entry.id ?? entry.tweet_id) ?? (kind === 'watch' ? at : undefined)
   const body = text(entry.text) ?? text(entry.summary)
   if (!id || !at || !body) return
   const announced = timestamp(entry.announced_at)
@@ -72,11 +79,22 @@ function add(events: ResetEvent[], source: Source, entry: Row, kind: Kind,
   })
 }
 
+const canceled=(state:unknown)=>['withdrawn','cancelled','canceled','superseded'].includes(String(state))
+
+function withdrawal(entry:Row,withdrawn:string[]) {
+  if (!canceled(entry.status)) return false
+  const id=token(entry.id)??link(entry.url??row(entry.source).url)?.split('/').pop()
+  if (id) withdrawn.push(id)
+  return true
+}
+
 function addReset(events: ResetEvent[], entry: Row, scheduled = false) {
-  if (entry.reset_type !== 'regular' && entry.reset_type !== 'banked') return
+  if (entry.preview===true || (entry.scope && entry.scope!=='global') || canceled(entry.status) ||
+      (entry.reset_type !== 'regular' && entry.reset_type !== 'banked')) return
   const kind = entry.reset_type === 'banked' ? 'banked' : scheduled ? 'scheduled' : 'regular'
+  const target=scheduled ? timestamp(entry.scheduled_for) : undefined
   add(events, resets, entry, kind, {
-    confirmed: !scheduled, target: scheduled ? timestamp(entry.scheduled_for) : undefined,
+    confirmed: !scheduled, target: target && deadlineTime(target),
   })
 }
 
@@ -90,12 +108,14 @@ function status(data: Row): ResetPart {
     addReset(events, row(data.latest_reset))
     valid(events.length)
   }
-  const next = row(data.scheduled_reset)
-  if (next.status === 'scheduled') {
-    addReset(events, next, true)
-    valid(events.some(e=>e.target && !e.confirmed))
+  const plans = Array.isArray(data.scheduled_reset) ? list(data.scheduled_reset) : [row(data.scheduled_reset)]
+  const withdrawn:string[]=[]
+  for (const next of plans) {
+    if (next.status === 'scheduled') {
+      addReset(events, next, true)
+      valid(events.some(e=>e.target && !e.confirmed))
+    } else withdrawal(next,withdrawn)
   }
-  const withdrawn = ['withdrawn','canceled','cancelled'].includes(String(next.status)) ? token(next.id) : undefined
   const watch = row(data.active_watch)
   if (watch.level === 'strong' || watch.level === 'elevated') {
     const chance = number(watch.reset_chance_percent, 100)
@@ -103,7 +123,7 @@ function status(data: Row): ResetPart {
       score:chance, watchChance:chance, watchWindow:text(watch.forecast_window, 90), expires:timestamp(watch.expires_at),
     })
   }
-  return {events, withdrawn, summary:{total,averageDays:number(stats.avg_interval_days),lastAt:timestamp(stats.last_reset_at)}}
+  return {events, withdrawn:withdrawn.length?withdrawn:undefined, summary:{total,averageDays:number(stats.avg_interval_days),lastAt:timestamp(stats.last_reset_at)}}
 }
 
 function wait(value:unknown) {
@@ -140,7 +160,8 @@ function forecast(data: Row): ResetPart {
   const history = times.length ? [...new Set(times)].sort((a,b)=>a-b) : undefined
   const targetWindow = row(signal.window)
   const deadline = targetWindow.target_kind === 'deadline' || targetWindow.target_kind === 'exact'
-  const target = deadline ? timestamp(targetWindow.target_at) : undefined
+  const rawTarget = deadline ? timestamp(targetWindow.target_at) : undefined
+  const target = rawTarget && deadlineTime(rawTarget)
   const banked = signal.reset_type === 'banked'
   const announced = signal.signal_type === 'dated_commitment' && target && signal.reset_type === 'global' &&
     signal.preview !== true && (!signal.scope || signal.scope === 'global')
@@ -157,8 +178,7 @@ function forecast(data: Row): ResetPart {
   } else if (active && alert.kind === 'reset' && (!alert.reset_type || alert.reset_type === 'global')) {
     add(events, radar, alert, 'regular', {confirmed:true})
   }
-  const canceled = ['withdrawn','canceled','cancelled'].includes(String(alert.state)) ? token(alert.id) : undefined
-  return {events:mergeEvents(events),withdrawn:canceled,forecast:{
+  return {events:mergeEvents(events),withdrawn:canceled(alert.state)?token(alert.id):undefined,forecast:{
     updatedAt, p24, p48, signal:score, paceDays:number(row(outlook.pace).days),
     history, global24, global48, wait:wait(outlook.wait_comparison), globalWait:wait(data.wait_comparison),
     globalCount:number(row(outlook.history).global), bankedCount:number(row(outlook.history).banked),
@@ -262,9 +282,12 @@ function parsePart(key: FeedKey, data: Row): ResetPart {
     case 'resets': {
       valid(Array.isArray(data.data))
       const events: ResetEvent[] = []
-      for (const entry of list(data.data)) addReset(events, entry, entry.status === 'scheduled')
-      valid(!data.data.length || events.length)
-      return {events}
+      const withdrawn:string[]=[]
+      for (const entry of list(data.data)) {
+        if (!withdrawal(entry,withdrawn)) addReset(events, entry, entry.status === 'scheduled')
+      }
+      valid(!data.data.length || events.length || withdrawn.length)
+      return {events,withdrawn:withdrawn.length?withdrawn:undefined}
     }
     case 'forecast': return forecast(data)
     case 'timeline': return timeline(data)
@@ -278,6 +301,7 @@ export function mergeEvents(events: ResetEvent[]): ResetEvent[] {
   const merged = new Map<string, ResetEvent>()
   const combine = (event: ResetEvent, other: ResetEvent) => ({
     ...event, url:event.url ?? other.url, target:event.target ?? other.target, score:event.score ?? other.score,
+    confirmedThrough:event.confirmedThrough??other.confirmedThrough,
     watchChance:event.watchChance ?? other.watchChance,watchWindow:event.watchWindow ?? other.watchWindow,
     expires:event.expires ?? other.expires,observed:event.observed ?? other.observed,grant:event.grant ?? other.grant,
     announced:event.announced ?? other.announced,reasons:event.reasons ?? other.reasons,incidentUrl:event.incidentUrl ?? other.incidentUrl,
@@ -290,6 +314,13 @@ export function mergeEvents(events: ResetEvent[]): ResetEvent[] {
       continue
     }
     const prefer = event.kind === 'scheduled' ? event.sources.includes(resets) : event.sources.includes(radar)
+    if (event.kind==='regular' && event.confirmed && old.confirmed && Math.abs(old.at-event.at)>=6*3600000) {
+      const other=prefer?old:event
+      const id=other.id+':'+other.at
+      merged.set(id,{...other,id})
+      if (prefer) merged.set(event.id,event)
+      continue
+    }
     merged.set(event.id, prefer ? combine(event, old) : combine(old, event))
   }
   for (const [key,event] of merged) {
@@ -301,6 +332,17 @@ export function mergeEvents(events: ResetEvent[]): ResetEvent[] {
     if (!related) continue
     merged.set(related.id, combine(related,event))
     merged.delete(key)
+  }
+  const rounds:ResetEvent[]=[]
+  const ordered=[...merged.values()].sort((a,b)=>b.at-a.at || a.id.localeCompare(b.id))
+  for (const event of ordered) {
+    if (event.kind!=='regular' && event.kind!=='scheduled') continue
+    const match=rounds.find(r=>r.kind===event.kind && (event.kind==='scheduled'
+      ? !!event.target && event.target===r.target
+      : Math.abs(r.at-event.at)<15*60_000 && !event.sources.some(source=>r.sources.includes(source))))
+    if (!match) {rounds.push(event);continue}
+    merged.set(match.id,combine(merged.get(match.id)!,event))
+    merged.delete(event.id)
   }
   return [...merged.values()].sort((a,b) => b.at-a.at || a.id.localeCompare(b.id))
 }

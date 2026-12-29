@@ -1,17 +1,40 @@
 import { resetAdvice, type ResetEvent, type ResetHint } from '../../shared/resets.ts'
 import type { Account } from '../../shared/types.ts'
 import type { Settings } from '../preferences.ts'
+import { deadlineTime } from './feeds.ts'
 
 const hour=3_600_000
-export function currentHint(events:ResetEvent[],now:number,until?:number):ResetHint|undefined {
-  const confirmed=events.find(e=>e.kind==='regular' && e.confirmed && e.at<=now)
+export function resetSchedule(events:ResetEvent[],now:number,until?:number):{upcoming:ResetEvent[];hint?:ResetHint} {
+  const reports=events.filter(e=>e.kind==='regular' && e.confirmed && e.at<=now).sort((a,b)=>a.at-b.at)
+  const confirmed=reports.at(-1)
   const latest=confirmed && now-confirmed.at<24*hour?confirmed:undefined
-  const planned=events.find(e=>e.kind==='scheduled' && e.at<=now && e.target && e.target>now && e.at>=(confirmed?.at??0))
-  if (!latest && !planned) return
+  const rounds=new Map<number,ResetEvent>()
+  for (const event of events) {
+    if (event.kind!=='scheduled' || event.at>now || !event.target || event.target<=event.at) continue
+    const target=deadlineTime(event.target)
+    const old=rounds.get(target)
+    const preferred=old && old.at>event.at ? old : event
+    rounds.set(target,{...preferred,target,
+      sources:[...new Set([...(old?.sources??[]),...event.sources])],
+      confirmedThrough:event.confirmedThrough??old?.confirmedThrough})
+  }
+  // 同时预告的多轮，单次确认只结束其中一轮，不能把后面的预告一并清空。
+  const pending=[...rounds.values()].sort((a,b)=>a.target!-b.target!)
+  for (const report of reports) {
+    const i=pending.findIndex(e=>Math.max(e.at,e.confirmedThrough??0)<report.at)
+    if (i>=0) pending.splice(i,1)
+  }
+  const upcoming=pending.filter(e=>e.target!>now)
+  const planned=upcoming[0]
+  if (!latest && !planned) return {upcoming}
   const expires=until??planned?.target??(latest!.at+24*hour)
-  if (expires<=now) return
-  return {target:planned?.target,announced:planned?.at,latest:latest?.at,expires,
-    sources:[...new Set([...(planned?.sources??[]),...(latest?.sources??[])])]}
+  if (expires<=now) return {upcoming:[]}
+  return {upcoming,hint:{target:planned?.target,announced:planned?.at,latest:latest?.at,expires,
+    sources:[...new Set([...(planned?.sources??[]),...(latest?.sources??[])])]}}
+}
+
+export function currentHint(events:ResetEvent[],now:number,until?:number):ResetHint|undefined {
+  return resetSchedule(events,now,until).hint
 }
 
 type Alert = {
@@ -47,9 +70,10 @@ export function alertsFor(events:ResetEvent[],prefs:Pick<Settings,'resetAlerts'|
       add({key:'schedule-'+at,title:'resetScheduled',body:'resetWhen',value:time})
     }
   }
-  const latest=events.find(e=>e.kind==='regular' && e.confirmed && recent(e))
-  if (latest) reported(latest,'resetReported','resetCheck')
-  const banked=events.find(e=>e.kind==='banked' && e.confirmed && recent(e))
-  if (banked) reported(banked,'resetBanked','resetBankedCheck')
+  for (const event of events) {
+    if (!event.confirmed || !recent(event)) continue
+    if (event.kind==='regular') reported(event,'resetReported','resetCheck')
+    if (event.kind==='banked') reported(event,'resetBanked','resetBankedCheck')
+  }
   return alerts
 }

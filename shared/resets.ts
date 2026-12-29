@@ -14,6 +14,7 @@ const report = z.string().regex(/^https:\/\/status\.openai\.com\/incidents\/[a-z
 const event = z.object({
   id:z.string(), at:time, kind:z.enum(['regular','banked','watch','scheduled','credit','post','milestone']),
   text:z.string(), sources:z.array(source), url:original.optional(), target:time.optional(),
+  confirmedThrough:time.optional(),
   confirmed:z.boolean().optional(), audience:z.array(z.string()).optional(), users:z.number().optional(), score:z.number().optional(),
   announced:time.optional(), observed:z.boolean().optional(), reasons:z.array(z.string()).optional(),
   grant:z.enum(['announced','arriving','available','update']).optional(),
@@ -43,7 +44,7 @@ const service = z.object({
   open:optionalNumber,resolved:optionalNumber,compensated:optionalNumber,
 })
 export const resetPart = z.object({
-  withdrawn:z.string().optional(),
+  withdrawn:z.union([z.string(),z.array(z.string())]).optional(),
   events:z.array(event),summary:summary.optional(),forecast:forecast.optional(),service:service.optional(),stale:z.boolean().optional(),
 })
 export type ResetPart = z.infer<typeof resetPart>
@@ -54,6 +55,7 @@ export const resetHint = z.object({
 export type ResetHint = z.infer<typeof resetHint>
 const snapshot = resetPart.extend({
   checkedAt:time.optional(),alerts:z.boolean(),proxy:z.boolean(),hint:resetHint.optional(),
+  upcoming:z.array(event).optional(),
   sources:z.array(z.object({site:source,at:time.optional(),status:z.enum(['ok','partial','offline'])})),
 })
 export type ResetSnapshot = z.infer<typeof snapshot>

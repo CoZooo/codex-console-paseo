@@ -33,6 +33,7 @@
   "alertInfo": "Get notified about scheduled resets, global resets, banked resets and unused quota in the hour before a scheduled reset.",
   "latest": "Last global reset",
   "next": "Announced reset",
+  "later": "Later resets",
   "by": "Expected by {{time}}",
   "watch": "Reset watch",
   "timeLeft": "{{hours}}h {{minutes}}m left",

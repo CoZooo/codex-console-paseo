@@ -52,6 +52,36 @@ test('joint forecast baseline, dated promises and watch scores are distinct', ()
   assert.equal(watch.events[0].score,70)
 })
 
+test('two explicit schedule records in one post survive; the last millisecond and the next minute agree',()=>{
+  const later='2026-05-03T21:00:00Z'
+  const rows=parseFeed('resets',{data:[
+    {...plan,id:'first'},{...plan,id:'second',scheduled_for:later},
+    {...plan,id:'invalid',status:'cancelled'},
+  ]})
+  const forecast=parseFeed('forecast',{reset_outlook:{...outlook,display_signal:{
+    ...signal,window:{...signal.window,target_at:'2026-05-03T15:59:59.999Z'},
+  }}})
+  const events=mergeEvents([...rows.events,...forecast.events])
+  assert.equal(events.length,2)
+  assert.deepEqual(events.map(e=>e.target).sort(),[Date.parse(target),Date.parse(later)])
+  assert.equal(events.find(e=>e.target===Date.parse(target))?.sources.length,2)
+  assert.ok(events.every(e=>e.kind==='scheduled'))
+})
+
+test('distinct confirmations from the same day survive a shared announcement; near-simultaneous cross-site reports merge',()=>{
+  const a=parseFeed('resets',{data:[post]}).events
+  const b=parseFeed('timeline',{events:[
+    {...post,id:'event',url,group:'reset',confirmed:true,observed_at:'2026-05-03T08:30:00Z'},
+    {...post,id:'near',url:'https://x.com/example/status/102',group:'reset',confirmed:true,observed_at:'2026-05-02T23:01:00Z'},
+  ]}).events
+  for (const events of [mergeEvents([...a,...b]),mergeEvents([...b,...a])]) {
+    assert.equal(events.length,2)
+    assert.equal(events[1].sources.length,2)
+    assert.ok(events[0].at>events[1].at)
+    assert.notEqual(events[0].id,events[1].id)
+  }
+})
+
 test('withdrawn or superseded watches and elapsed windows do not fabricate an executed reset', () => {
   const alert = {id:'101',source_at:at,kind:'watch',state:'withdrawn',summary:post.text}
   const canceled = parseFeed('forecast',{reset_outlook:outlook,latest_alert:alert})

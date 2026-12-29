@@ -27,16 +27,17 @@ function useStyles() {
 function ResetOverview({data,now,wide}:{data:ResetSnapshot;now:number;wide:boolean}) {
   const {c,t,locale,stamp,panel,heading,label,caption,value}=useStyles()
   const {events,summary,forecast:f,hint}=data
+  const planned=data.upcoming?.filter(e=>e.target && e.target>now)??[]
   const upcoming=hint && hint.expires>now && hint.target && hint.target>now ? hint.target : undefined
-  const latest=events.find(e=>e.kind==='regular' && e.at<=now)
+  const latest=events.find(e=>e.kind==='regular' && e.confirmed && e.at<=now)
   const banked=events.find(e=>e.kind==='banked' && e.confirmed && e.at<=now)
-  const next=upcoming?events.find(e=>e.kind==='scheduled' && e.target===upcoming):undefined
+  const next=planned[0]??(upcoming?events.find(e=>e.kind==='scheduled' && e.target===upcoming):undefined)
   const watch=events.find(e=>e.kind==='watch' && e.at>(latest?.at??0) && e.at<=now && now<(e.expires??e.at+86400000))
   const pending=events.find(e=>e.kind==='banked' && !e.confirmed && e.at>(banked?.at??0) &&
     e.at<=now && (e.target?e.target>now:now-e.at<86400000))
   const current=banked && banked.at>(latest?.at??0)?banked:latest
   const focus=next??watch??pending??current
-  const left=upcoming?Math.ceil((upcoming-now)/60000):0
+  const left=next?.target?Math.ceil((next.target-now)/60000):0
   const metric=(name:string,amount:string)=><View key={name} style={{flexGrow:1,minWidth:95,gap:3}}>
     <Text style={caption}>{name}</Text>
     <Text style={{...heading,...ui.num}}>{amount}</Text>
@@ -66,6 +67,13 @@ function ResetOverview({data,now,wide}:{data:ResetSnapshot;now:number;wide:boole
         {focus===watch && watch.expires?<Text style={caption}>{t('watchUntil',{time:stamp(watch.expires)})}</Text>:null}
       </View>
       <Text selectable style={{...label,color:c.foreground,lineHeight:label.fontSize+6}}>{focus.text}</Text>
+      {planned.length>1?<View style={{gap:6,borderTopWidth:1,borderColor:c.border,paddingTop:10}}>
+        <Text style={caption}>{t('later')}</Text>
+        {planned.slice(1).map(event=><View key={event.target} style={{...ui.wrap,justifyContent:'space-between'}}>
+          <Text style={{...label,color:c.foreground}}>{t('by',{time:stamp(event.target!)})}</Text>
+          {event.url?<SourceLink url={event.url}/>:null}
+        </View>)}
+      </View>:null}
       <View style={{...ui.wrap,marginTop:'auto',borderTopWidth:1,borderColor:c.border,paddingTop:10,gap:12}}>
         {latest && latest!==focus?metric(t('latest'),stamp(latest.at)):null}
         {banked && banked!==focus?metric(t('banked'),stamp(banked.at)):null}
@@ -229,7 +237,11 @@ export function Resets({host,width,showUsage}:{host:string;width:number;showUsag
   const rpc=useRpc(resetsRpc)
   const cache=useQueryClient()
   const key=['codex-console',host,'resets']
-  const query=useQuery({queryKey:key,queryFn:()=>rpc({}),enabled:visible,staleTime:60_000,retry:false,
+  const query=useQuery({queryKey:key,queryFn:()=>rpc({}),enabled:visible,retry:false,
+    staleTime:({state})=>{
+      const target=state.data?.hint?.target
+      return target ? Math.max(0,Math.min(60_000,target-state.dataUpdatedAt)) : 60_000
+    },
     refetchInterval:({state})=>{
       if (!visible) return false
       const remaining=(state.data?.hint?.target??0)-Date.now()
@@ -238,7 +250,10 @@ export function Resets({host,width,showUsage}:{host:string;width:number;showUsag
   const update=useMutation({mutationFn:rpc,onSuccess:data=>cache.setQueryData(key,data)})
   const data=query.data
   useEffect(()=>{
-    if (data) void cache.invalidateQueries({queryKey:['codex-console',host,'accounts']})
+    if (data) {
+      setNow(Date.now())
+      void cache.invalidateQueries({queryKey:['codex-console',host,'accounts']})
+    }
   },[host,cache,data?.hint])
   useEffect(()=>{
     if (!visible) return

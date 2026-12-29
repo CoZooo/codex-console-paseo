@@ -167,7 +167,9 @@ export function ResetHistory({ events, now, service }: {
       </View> : null}
       {rows.slice(0, limit).map(row => {
         const [event] = row;
-        const target = row.find(e => e.target)?.target;
+        const targets = [...new Set(row.flatMap(e => e.target ? [e.target] : []))].sort((a,b)=>a-b);
+        const kinds = new Set(row.map(e => e.kind === "banked" && !e.confirmed ?
+          e.grant === "arriving" ? "arriving" : e.grant === "update" ? "update" : "pending" : e.kind));
         const milestone = row.find(e => e.users);
         const users = milestone?.users;
         const reasons = [...new Set(row.flatMap(reason))];
@@ -179,15 +181,14 @@ export function ResetHistory({ events, now, service }: {
           Object.prototype.hasOwnProperty.call(en.audience,id) ? [t(`audience.${id as keyof typeof en.audience}`)] : []);
         return <View key={event.id} style={item}>
           <View style={{ ...ui.wrap, columnGap: 10 }}>
-            {row.map(e => {
-              const kind = e.kind === "banked" && !e.confirmed ? e.grant==='arriving'?'arriving':e.grant==='update'?'update':"pending" : e.kind;
+            {[...kinds].map(kind => {
               const color = kind === "regular" ? c.statusSuccess : kind === "banked" ? c.statusWarning : c.foreground;
-              return <Text key={e.id} style={{ fontSize: small, fontWeight: "600", color }}>{t(`types.${kind}`)}</Text>;
+              return <Text key={kind} style={{ fontSize: small, fontWeight: "600", color }}>{t(`types.${kind}`)}</Text>;
             })}
             <Text style={caption}>{time.format(event.at)}</Text>
             {row.some(e=>e.observed)?<Text style={caption}>{t("observed")}</Text>:null}
             {announced?<Text style={caption}>{t("announced",{time:time.format(announced)})}</Text>:null}
-            {target ? <Text style={caption}>{t("target", { time: time.format(target) })}</Text> : null}
+            {targets.map(target => <Text key={target} style={caption}>{t("target", { time: time.format(target) })}</Text>)}
             {watch?.watchWindow?<Text style={caption}>{watch.watchWindow}</Text>:null}
             {watch?.watchChance!=null?<Text style={caption}>{t("chance",{n:watch.watchChance})}</Text>:null}
             {watch?.expires?<Text style={caption}>{t("until",{time:time.format(watch.expires)})}</Text>:null}
